@@ -402,13 +402,13 @@ try {
   assert.match(context.placeDetailsMarkup(sablayan, 5, detailsJoin()), /Mapped statistic/);
   assert.equal(context.placeTypeLabel({ level: "province" }), "Province");
   const cases = [
-    { value: 0, row: { value: "0" }, override: {}, source: /CSV column: value/, content: /<strong>0<\/strong>/ },
-    { value: NaN, row: { value: "   " }, override: {}, source: /CSV column: value/, content: /cell in the CSV is blank/ },
-    { value: NaN, row: { value: "not-a-number" }, override: {}, source: /CSV column: value/, content: /CSV entry.*not-a-number.*not a valid number/ },
+    { value: 0, row: { value: "0" }, override: {}, source: /Imported column: value/, content: /<strong>0<\/strong>/ },
+    { value: NaN, row: { value: "   " }, override: {}, source: /Imported column: value/, content: /cell in the CSV is blank/ },
+    { value: NaN, row: { value: "not-a-number" }, override: {}, source: /Imported column: value/, content: /CSV entry.*not-a-number.*not a valid number/ },
     { value: 0, row: { value: "73" }, override: { value: "0" }, source: /Manual entry/, content: /<strong>0<\/strong>/ },
     { value: NaN, row: { value: "73" }, override: { value: "  " }, source: /Manual entry/, content: /Cleared manually.*CSV value is overridden/ },
     { value: NaN, row: { value: "73" }, override: { value: "invalid" }, source: /Manual entry/, content: /manual statistic is not a valid number/ },
-    { value: 73, row: { value: "73" }, override: { label: "Annotation only" }, source: /CSV column: value/, content: /<strong>73<\/strong>/ }
+    { value: 73, row: { value: "73" }, override: { label: "Annotation only" }, source: /Imported column: value/, content: /<strong>73<\/strong>/ }
   ];
   for (const { value, row, override, source, content } of cases) {
     detailsState.placeOverrides = { [sablayan.code]: override };

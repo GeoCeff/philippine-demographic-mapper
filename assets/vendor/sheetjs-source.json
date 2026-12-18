@@ -1,0 +1,10 @@
+{
+  "name": "SheetJS Community Edition mini",
+  "version": "0.20.3",
+  "source": "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.mini.min.js",
+  "documentation": "https://docs.sheetjs.com/docs/getting-started/installation/standalone/",
+  "sha256": "0cb353f830d7288385492c83d277b058ddeac664ca51cf1393aa1fd3e2b70939",
+  "license": "Apache-2.0",
+  "licenseFile": "SheetJS-LICENSE.txt",
+  "scope": "Loaded only inside the XLSX import worker; XLSX only, 25 MB input / 150 MB expanded / 50k rows / 128 cols / 1m cells / 15s timeout."
+}

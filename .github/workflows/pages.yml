@@ -35,6 +35,7 @@ jobs:
           cp index.html styles.css LICENSE README.md _site/
           cp -R src assets docs _site/
           cp data/source_metadata.json _site/data/
+          cp -R data/reference _site/data/
           cp -R data/generated _site/data/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -2,11 +2,108 @@
 
 const workspaceUi = {
   activePanel: "places", editorOpen: false, observedSelection: null,
-  drafts: new Map(), isOpen: false, returnFocus: null, focusMap: false, pagePreview: false
+  drafts: new Map(), isOpen: false, returnFocus: null, focusMap: false, pagePreview: false,
+  activeCategoryId: "group-1", categoryPaint: false
 };
 const workspaceBackgroundInert = new Map();
 let customizationScale = null;
 let areaOptionsIndex = null;
+
+function setCategoryPaint(enabled) {
+  workspaceUi.categoryPaint = Boolean(enabled && state.mapMode === "categories" && state.categoryGroups.some((group) => group.id === workspaceUi.activeCategoryId));
+  if (typeof mapEditing !== "undefined") {
+    if (workspaceUi.categoryPaint) mapEditing.tool = "paint";
+    else if (mapEditing.tool === "paint") mapEditing.tool = "inspect";
+  }
+  if (workspaceUi.categoryPaint && layoutEditor.enabled) setLayoutEditMode(false);
+  el.categoryPaintInput.checked = workspaceUi.categoryPaint;
+  el.stopCategoryPaintButton.hidden = typeof mapEditing !== "undefined" ? mapEditing.tool === "inspect" : !workspaceUi.categoryPaint;
+  el.mapSvg.setAttribute("data-paint", String(workspaceUi.categoryPaint));
+}
+
+function assignPlaceCategory(code, id) {
+  if (!code || !featureByCode(code) || (id && !state.categoryGroups.some((group) => group.id === id))) return false;
+  if (id) state.placeCategories[code] = id;
+  else delete state.placeCategories[code];
+  if (typeof queueProjectSession === "function") queueProjectSession();
+  return true;
+}
+
+function bindCategoryControls() {
+  for (const id of ["mapModeSelect", "categoryControls", "categoryGroupSelect", "categoryNameInput", "categoryColorInput", "addCategoryButton", "removeCategoryButton", "categoryPaintInput", "categoryPaintHelp", "categoryStatus", "statisticsColors", "statisticsClassification", "statisticsLegendGroups", "selectedCategoryControls", "selectedCategorySelect", "assignCategoryButton", "clearCategoryButton", "stopCategoryPaintButton", "legendShowMissingText", "missingColorLabel"]) el[id] = document.getElementById(id);
+  el.mapModeSelect.addEventListener("change", () => {
+    state.mapMode = el.mapModeSelect.value === "categories" ? "categories" : "statistics";
+    setCategoryPaint(false);
+    render();
+  });
+  el.categoryGroupSelect.addEventListener("change", () => { workspaceUi.activeCategoryId = el.categoryGroupSelect.value; render(); });
+  for (const [id, key] of [["categoryNameInput", "name"], ["categoryColorInput", "color"]]) el[id].addEventListener("change", () => {
+    const group = state.categoryGroups.find((item) => item.id === workspaceUi.activeCategoryId);
+    const value = el[id].value.trim();
+    if (group && (key === "name" ? Boolean(value) : /^#[0-9a-f]{6}$/i.test(value))) group[key] = key === "name" ? value.slice(0, 160) : value.toLowerCase();
+    render();
+    if (group) el[id].value = group[key];
+  });
+  el.addCategoryButton.addEventListener("click", () => {
+    if (state.categoryGroups.length >= 32) return;
+    let number = 1;
+    while (state.categoryGroups.some((group) => group.id === `group-${number}`)) number++;
+    const group = { id: `group-${number}`, name: `Group ${number}`, color: "#466db2" };
+    state.categoryGroups.push(group);
+    workspaceUi.activeCategoryId = group.id;
+    render();
+    el.categoryNameInput.focus();
+  });
+  el.removeCategoryButton.addEventListener("click", () => {
+    const id = workspaceUi.activeCategoryId;
+    state.categoryGroups = state.categoryGroups.filter((group) => group.id !== id);
+    for (const [code, category] of Object.entries(state.placeCategories)) if (category === id) delete state.placeCategories[code];
+    setCategoryPaint(false);
+    render();
+    el.categoryGroupSelect.focus();
+  });
+  el.categoryPaintInput.addEventListener("change", () => { setCategoryPaint(el.categoryPaintInput.checked); render(); });
+  el.stopCategoryPaintButton.addEventListener("click", () => { if (typeof setMapEditingTool === "function") setMapEditingTool("inspect"); else setCategoryPaint(false); render(); });
+  el.assignCategoryButton.addEventListener("click", () => {
+    if (assignPlaceCategory(state.selectedCode, el.selectedCategorySelect.value)) { render(); el.editStatus.textContent = "Category assigned. Statistics are unchanged."; }
+  });
+  el.clearCategoryButton.addEventListener("click", () => {
+    if (assignPlaceCategory(state.selectedCode, null)) { render(); el.editStatus.textContent = "Category removed. This place is unassigned; statistics are unchanged."; }
+  });
+}
+
+function syncCategoryControls(features) {
+  if (!el.mapModeSelect) return;
+  const categories = state.mapMode === "categories";
+  el.mapModeSelect.value = state.mapMode;
+  el.categoryControls.hidden = !categories;
+  for (const id of ["statisticsColors", "statisticsClassification", "statisticsLegendGroups"]) el[id].hidden = categories;
+  el.selectedCategoryControls.hidden = !categories;
+  el.legendShowMissingText.textContent = categories ? "Show unassigned places in legend" : "Show places without a statistic in legend";
+  el.missingColorLabel.textContent = categories ? "Unassigned-place color" : "Missing-data color";
+  const options = state.categoryGroups.map((group) => `<option value="${group.id}">${escapeHtml(group.name)}</option>`).join("");
+  if (!state.categoryGroups.some((group) => group.id === workspaceUi.activeCategoryId)) workspaceUi.activeCategoryId = state.categoryGroups[0]?.id || "";
+  el.categoryGroupSelect.innerHTML = options;
+  el.categoryGroupSelect.value = workspaceUi.activeCategoryId;
+  const active = state.categoryGroups.find((group) => group.id === workspaceUi.activeCategoryId);
+  if (document.activeElement !== el.categoryNameInput) el.categoryNameInput.value = active?.name || "";
+  if (document.activeElement !== el.categoryColorInput) el.categoryColorInput.value = active?.color || "#466db2";
+  for (const id of ["categoryNameInput", "categoryColorInput", "categoryGroupSelect", "removeCategoryButton", "categoryPaintInput"]) el[id].disabled = !active;
+  el.addCategoryButton.disabled = state.categoryGroups.length >= 32;
+  el.selectedCategorySelect.innerHTML = options;
+  el.selectedCategorySelect.value = categoryForPlace(state.selectedCode)?.id || workspaceUi.activeCategoryId;
+  el.assignCategoryButton.disabled = !active || !state.selectedCode;
+  el.clearCategoryButton.disabled = !categoryForPlace(state.selectedCode);
+  el.selectedCategorySelect.disabled = !active || !state.selectedCode;
+  if (!active || !categories) workspaceUi.categoryPaint = false;
+  setCategoryPaint(workspaceUi.categoryPaint);
+  const assigned = new Set(features.filter((feature) => categoryForPlace(feature.code)).map((feature) => feature.code)).size;
+  el.categoryStatus.textContent = `${assigned.toLocaleString()} places assigned in this area. ${workspaceUi.categoryPaint ? `Painting with ${active.name}. Escape stops painting.` : "Painting off · click a place to inspect it."}`;
+  for (const option of el.labelModeSelect.querySelectorAll("option")) {
+    if (option.value === "value") option.textContent = categories ? "Categories" : "Statistics";
+    if (option.value === "both") option.textContent = categories ? "Names and categories" : "Names and statistics";
+  }
+}
 
 function bindWorkspaceEvents() {
   for (const id of ["controlsPanel", "panelHeading", "closeControlsButton", "taskTabs", "placeEditor", "panelBackdrop",
@@ -16,12 +113,15 @@ function bindWorkspaceEvents() {
     "downloadMapButton", "exportSizeSelect", "customExportSize", "replaceDataDialog", "replaceDialogText",
     "cancelReplaceButton", "saveBeforeReplaceButton", "confirmReplaceButton"]) el[id] = document.getElementById(id);
   bindThemePreference();
+  bindCategoryControls();
+  if (typeof bindMapEditingControls === "function") bindMapEditingControls();
   if (typeof bindProjectSession === "function") bindProjectSession();
 
   document.querySelectorAll("[data-panel], [data-open-panel]").forEach((button) => {
     button.addEventListener("click", () => setActivePanel(button.dataset.panel || button.dataset.openPanel, { focus: true }));
   });
   el.taskTabs.addEventListener("keydown", (event) => {
+    if (document.querySelector?.("dialog[open]")) return;
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     const tabs = [...el.taskTabs.querySelectorAll("[data-panel]")];
     const current = tabs.findIndex((tab) => tab === document.activeElement);
@@ -52,7 +152,7 @@ function bindWorkspaceEvents() {
   el.cancelReplaceButton.addEventListener("click", () => el.replaceDataDialog.close("cancel"));
   el.confirmReplaceButton.addEventListener("click", () => el.replaceDataDialog.close("replace"));
   el.saveBeforeReplaceButton.addEventListener("click", () => { saveProject(); el.replaceDataDialog.close("replace"); });
-  el.downloadMapButton.addEventListener("click", () => el.exportFormatSelect.value === "svg" ? exportSvg() : exportPng());
+  el.downloadMapButton.addEventListener("click", () => typeof downloadCurrentMap === "function" ? downloadCurrentMap() : el.exportFormatSelect.value === "svg" ? exportSvg() : exportPng());
   el.exportFormatSelect.addEventListener("change", () => { el.downloadMapButton.textContent = `Download ${el.exportFormatSelect.value.toUpperCase()}`; });
   el.exportSizeSelect.addEventListener("change", () => {
     const sizes = { square: [1600, 1600], portrait: [1600, 2000], report: [2400, 1800] };
@@ -68,7 +168,9 @@ function bindWorkspaceEvents() {
     el.editStatus.textContent = "Unapplied changes. Choose Apply changes to update the map.";
   });
   document.addEventListener("keydown", (event) => {
+    if (document.querySelector?.("dialog[open]")) return;
     if (el.boundaryDialog.open || el.replaceDataDialog.open || el.recoveryDialog?.open || el.newProjectDialog?.open) return;
+    if (event.key === "Escape" && (workspaceUi.categoryPaint || (typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect"))) { event.preventDefault(); if (typeof setMapEditingTool === "function") setMapEditingTool("inspect"); else setCategoryPaint(false); render(); return; }
     if (event.key === "Escape" && layoutEditor.enabled) { event.preventDefault(); setLayoutEditMode(false); return; }
     if (event.key === "Escape" && workspaceUi.isOpen && window.matchMedia("(max-width: 900px)").matches) {
       event.preventDefault(); closeWorkspacePanel();
@@ -84,6 +186,7 @@ function bindWorkspaceEvents() {
   });
   window.matchMedia("(max-width: 900px)").addEventListener("change", updateWorkspacePanel);
   bindCustomizationControls();
+  if (typeof bindPresentationControls === "function") bindPresentationControls();
   updateWorkspacePanel();
 }
 
@@ -193,12 +296,12 @@ function renderCustomizationControls(features, join) {
   Object.entries(values).forEach(([id, value]) => { if (document.activeElement !== el[id]) el[id].value = value; });
   el.reverseColorsInput.checked = Boolean(state.reverseColors);
   el.legendShowMissingInput.checked = state.legendShowMissing !== false;
-  el.legendMissingOptions.hidden = !el.legendShowMissingInput.checked;
+  el.legendMissingOptions.hidden = !el.legendShowMissingInput.checked || state.mapMode === "categories";
   el.legendScaleOutput.textContent = `${Number(state.legendScale).toFixed(1)}×`;
   el.legendOpacityOutput.textContent = `${Math.round(state.legendBackgroundOpacity * 100)}%`;
   el.layoutTextScaleOutput.textContent = `${Number(state.layoutTextScale).toFixed(1)}×`;
   const statisticName = state.statisticLabel.trim();
-  el.legendTitleInput.placeholder = `Automatic: ${!statisticName || statisticName.toLowerCase() === "value" ? "Statistic" : statisticName}`;
+  el.legendTitleInput.placeholder = `Automatic: ${state.mapMode === "categories" ? "Categories" : !statisticName || statisticName.toLowerCase() === "value" ? "Statistic" : statisticName}`;
   el.palettePreview.replaceChildren(...customizationScale.colors.map((color) => {
     const swatch = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
     swatch.setAttribute("style", `background-color:${color}`);
@@ -251,6 +354,8 @@ function syncLayoutControls(forcePosition = false) {
 
 function setActivePanel(name, { open = true, focus = false } = {}) {
   if (!["places", "data", "appearance", "export"].includes(name)) return;
+  if (name !== "appearance" && typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect") setMapEditingTool("inspect");
+  if (name !== "appearance" && workspaceUi.categoryPaint) setCategoryPaint(false);
   if (!workspaceUi.isOpen) workspaceUi.returnFocus = document.activeElement;
   workspaceUi.activePanel = name;
   workspaceUi.editorOpen = false;
@@ -309,6 +414,9 @@ function updateWorkspacePanel() {
 }
 
 function resetWorkspaceEdits() {
+  if (typeof resetMapEditing === "function") resetMapEditing();
+  workspaceUi.categoryPaint = false;
+  workspaceUi.activeCategoryId = state.categoryGroups[0]?.id || "";
   workspaceUi.drafts.clear();
   workspaceUi.observedSelection = null;
   workspaceUi.editorOpen = false;
@@ -316,9 +424,12 @@ function resetWorkspaceEdits() {
 
 function joinHasCsvValue(code) { return code && state.importedRows.some((row) => normalizeCode(row[state.keyColumn]) === code); }
 
-function confirmDataReplacement() {
-  if (!state.importedRows.length && !Object.keys(state.placeOverrides).length && !workspaceUi.drafts.size) return Promise.resolve(true);
-  el.replaceDialogText.textContent = "This replaces your current imported data and place edits. Save your project first to keep applied edits; unfinished fields are not saved.";
+function confirmDataReplacement({ project = false } = {}) {
+  const projectWork = project && Object.keys(PROJECT_STATE_DEFAULTS).some((key) => key !== "camera" && JSON.stringify(state[key]) !== JSON.stringify(PROJECT_STATE_DEFAULTS[key]));
+  if (!state.importedRows.length && !Object.keys(state.placeOverrides).length && !workspaceUi.drafts.size && !projectWork) return Promise.resolve(true);
+  el.replaceDialogText.textContent = project
+    ? "This replaces your current map, including categories, statistics, layout and place edits. Save your project first to keep applied edits; unfinished fields are not saved."
+    : "This replaces your imported statistics and place edits. Categories are kept. Save your project first to keep applied edits; unfinished fields are not saved.";
   return new Promise((resolve) => {
     el.replaceDataDialog.addEventListener("close", () => resolve(el.replaceDataDialog.returnValue === "replace"), { once: true });
     el.replaceDataDialog.returnValue = "cancel";
@@ -365,6 +476,7 @@ function filterAreaOptions() {
 }
 
 function renderWorkspace(join, features) {
+  syncCategoryControls(features);
   if (document.activeElement !== el.projectNameInput) el.projectNameInput.value = state.projectName;
   updateBoundaryDetailStatus();
   if (typeof syncProjectWorkspace === "function") syncProjectWorkspace();
@@ -375,8 +487,8 @@ function renderWorkspace(join, features) {
     : state.columns.length ? "Statistics and optional annotations from your CSV. Applied place edits take priority; missing is not zero."
       : "Add your statistics from a CSV or by editing a place. Boundaries do not include population figures; missing is not zero.";
   el.thresholdsField.hidden = state.classification !== "custom";
-  el.binsField.hidden = !["equal", "quantile"].includes(state.classification);
-  el.classificationHelp.textContent = ({ equal: "Split the value range into equally sized intervals.", quantile: "Put a similar number of places in each color group.",
+  el.binsField.hidden = !["equal", "quantile", "natural"].includes(state.classification);
+  el.classificationHelp.textContent = ({ equal: "Split the value range into equally sized intervals.", quantile: "Put a similar number of places in each color group.", natural: "Group similar values by minimizing within-group variation (Jenks). Equal values stay together.",
     continuous: "Blend colors gradually from low to high values.", highlight: "Highlight places that have a statistic.", custom: "Enter the values where one color group ends and the next begins." })[state.classification];
   renderCustomizationControls(features, join);
   const sizes = { "1600x1600": "square", "1600x2000": "portrait", "2400x1800": "report" };
@@ -390,6 +502,7 @@ function renderWorkspace(join, features) {
   el.mapStage.setAttribute("aria-busy", String(loading));
   el.mapStatus.textContent = loading ? "Loading boundaries…" : unavailable ? "Boundaries unavailable. Open boundary details to retry."
     : !features.length ? "No mapped places in this area. Choose a wider area or check boundary details."
+    : state.mapMode === "categories" ? `${new Set(features.map((feature) => feature.code)).size.toLocaleString()} places · ${el.categoryStatus.textContent}`
     : `${new Set(features.map((feature) => feature.code)).size.toLocaleString()} places · ${join.valueByCode.size ? `${join.valueByCode.size.toLocaleString()} with statistics` : "No statistics shown. Import a CSV or edit a place."}`;
   if (workspaceUi.observedSelection !== state.selectedCode) {
     workspaceUi.observedSelection = state.selectedCode;
@@ -397,6 +510,8 @@ function renderWorkspace(join, features) {
   }
   updateWorkspacePanel();
   syncLayoutControls();
+  if (typeof syncMapEditingControls === "function") syncMapEditingControls(features);
+  if (typeof syncPresentationControls === "function") syncPresentationControls(features, join);
 }
 
 function updateBoundaryDetailStatus() {

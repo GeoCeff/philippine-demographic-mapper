@@ -9,6 +9,13 @@ const MAP_STYLE_DEFAULTS = {
 
 const state = {
   ...JSON.parse(JSON.stringify(MAP_STYLE_DEFAULTS)),
+  mapMode: "statistics",
+  categoryGroups: [{ id: "group-1", name: "Group 1", color: "#466db2" }],
+  placeCategories: {},
+  hiddenCodes: [], isolatedCodes: null, isolationLevel: null,
+  legendColumns: 1, showInset: false, insetCode: "", insetPosition: { x: 0.72, y: 0.62 },
+  comparison: { enabled: false, baselineColumn: "", currentColumn: "", method: "absolute", baselinePeriod: "", currentPeriod: "" },
+  importProvenance: null,
   scopeId: "PH",
   level: "province",
   boundarySource: "generated",

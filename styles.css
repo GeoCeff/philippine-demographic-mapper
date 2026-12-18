@@ -153,6 +153,7 @@ code { font-family: var(--mono); }
 /* Keep the SVG on its own paint layer while the editor theme crossfades. */
 #mapSvg { display: block; grid-row: 1; grid-column: 1; width: 100%; height: 100%; min-height: 0; color-scheme: light; transform: translateZ(0); touch-action: none; user-select: none; cursor: grab; }
 #mapSvg.is-panning { cursor: grabbing; }
+#mapSvg[data-paint="true"], #mapSvg[data-paint="true"] .map-feature { cursor: crosshair; }
 #mapSvg.is-panning .map-feature { cursor: grabbing; }
 #mapSvg, #mapSvg * { -webkit-user-drag: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #mapSvg .map-feature:focus, #mapSvg .layout-item:focus { outline: none; }
@@ -276,3 +277,23 @@ dialog .more-options { margin: 16px 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
 }
+
+.map-callout, .map-inset { pointer-events: none; }
+#batchScopesSelect { min-height: 180px; }
+#batchProgressDialog { width: min(420px, calc(100vw - 32px)); }
+@media print {
+  html, body.map-printing { margin: 0 !important; background: #ffffff !important; }
+  body.map-printing > :not(#mapPrintFrame) { display: none !important; }
+  body.map-printing #mapPrintFrame { display: block !important; width: 100%; height: auto; }
+  #mapPrintFrame > svg { display: block; width: 100%; height: auto; max-height: 95vh; }
+}
+#mapPrintFrame { display: none; }
+
+/* Additional workflows reuse the existing panel and native controls. */
+#projectDropStatus:empty { display: none; }
+#bulkPlaceList { max-height: 18rem; overflow: auto; }
+.data-table-scroll { max-width: 100%; overflow: auto; }
+.data-table-scroll .review-table { min-width: 420px; }
+.data-table-scroll input, .data-table-scroll select { min-width: 100px; max-width: 220px; }
+.data-table-scroll th small { display: block; font-weight: 400; }
+#mapSvg[data-map-tool="erase"], #mapSvg[data-map-tool="select"], #mapSvg[data-map-tool="rectangle"], #mapSvg[data-map-tool="lasso"] { cursor: crosshair; }

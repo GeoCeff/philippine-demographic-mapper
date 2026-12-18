@@ -44,8 +44,8 @@ function buildJoin() {
     const rowNumber = index + 1;
     const code = normalizeCode(row[state.keyColumn]);
     if (code) importedRowByCode.set(code, row);
-    const value = parseValue(row[state.valueColumn]);
-    const valueText = String(row[state.valueColumn] || "").trim();
+    const value = typeof getImportedRowValue === "function" ? getImportedRowValue(row) : parseValue(row[state.valueColumn]);
+    const valueText = state.comparison?.enabled ? (Number.isFinite(value) ? String(value) : "") : String(row[state.valueColumn] ?? "").trim();
     const duplicate = Boolean(code && codeCounts.get(code) > 1);
 
     if (!code) {
@@ -147,7 +147,7 @@ function buildJoin() {
         code,
         valueText,
         matchedName: feature.name,
-        detail: `Value in "${state.valueColumn}" is blank or non-numeric.`
+        detail: (typeof getImportedValueIssue === "function" && getImportedValueIssue(row)) || `Value in "${state.valueColumn}" is blank or non-numeric.`
       });
       invalidValueRows.push(issue);
       issueRows.push(issue);
@@ -163,7 +163,7 @@ function buildJoin() {
     const feature = byCode.get(code);
     if (!feature || !featureInScope(feature, scope)) continue;
     manualCount += 1;
-    if (Object.hasOwn(override, "value")) {
+    if (!state.comparison?.enabled && Object.hasOwn(override, "value")) {
       const value = parseValue(override.value);
       if (Number.isFinite(value)) {
         valueByCode.set(code, value);

@@ -1,8 +1,10 @@
 # Philippine Demographic Mapper
 
-Create Philippine choropleth maps from PSGC-coded CSV data, edit individual places, and export a map with your own colors, labels and legend. Runs in your browser without an account or an application upload service.
+Create Philippine choropleth and categorical maps from reviewed CSV/XLSX data, edit places individually or in groups, compare reference periods, and export with your own colors, labels and legend. Runs in your browser without an account or an application upload service.
 
-[Open the live editor](https://geoceff.github.io/philippine-demographic-mapper/) · [Data tools](tools/README.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Published editor](https://geoceff.github.io/philippine-demographic-mapper/) · [Data tools](tools/README.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+
+Existing screenshots may show an earlier version of the editor.
 
 ![Philippine Demographic Mapper with an illustrative province map](docs/images/editor-desktop.png)
 
@@ -13,11 +15,12 @@ Create Philippine choropleth maps from PSGC-coded CSV data, edit individual plac
 | Task | Tools |
 |---|---|
 | Explore places | Region, province/independent city, city/municipality and barangay layers; national or focused scopes; place/code search and child-map navigation |
-| Add statistics | PSGC CSV templates, column selection, import diagnostics, manual values and annotations; zero and missing values remain distinct |
-| Design the map | Sequential palettes, classification/custom breaks, border presets, labels, missing-data styles and editable legend colors/text |
-| Arrange the output | Drag title, subtitle, source and legend; use keyboard nudges, numeric positions or presets |
-| Keep working | JSON project files with camera/metric settings, local recovery, unfinished drafts, New and bounded Undo/Redo |
-| Export | PNG/SVG, transparent or solid backgrounds, size presets, custom dimensions and page preview |
+| Add and review data | CSV/XLSX import by exact codes or exact names with parent context; ambiguity and duplicate review, categorical overlays, editable linked tables and explicit period comparisons |
+| Edit groups of places | Paint, erase, pick a category, multi-select, rectangle/lasso selection and parent/filter selection; assign categories, hide/isolate and restore places |
+| Design the map | Statistical classification including natural breaks, up to 32 named categories with solid/patterned fills, border presets, labels and editable legends with 1–4 columns |
+| Arrange the output | Drag title, subtitle, source and legend; use keyboard nudges, numeric positions or presets; add small-place callouts and a detail inset |
+| Keep working | JSON project files, reviewed project merging, drag/drop, camera/metric settings, local recovery, unfinished drafts, New and bounded Undo/Redo |
+| Export | PNG/JPEG/SVG, native Print/Save as PDF, custom dimensions/page preview and cancellable area ZIP batches with a source manifest |
 | Use less screen space | Focus map, one mobile tools sheet, mouse/wheel or touch/pinch navigation, light/dark/system themes |
 
 The interface follows a restrained monochrome direction inspired by [Bryl Lim](https://bryllim.com/), using self-hosted Geist fonts. Map colors remain independent of the interface theme. Keyboard controls, visible focus and reduced-motion support are included; full assistive-technology and cross-browser verification remains ongoing.
@@ -33,7 +36,7 @@ The same made-up example scores, with secondary chrome hidden for a larger map.
 
 ## Run locally
 
-Use **Node.js 24**, the runtime tested in CI. There are no npm dependencies to install.
+Use **Node.js 24**, the runtime tested in CI. There are no npm packages to install. XLSX reading uses the pinned, self-hosted SheetJS browser bundle already included in `assets/vendor/`.
 
 ```powershell
 git clone https://github.com/GeoCeff/philippine-demographic-mapper.git
@@ -51,29 +54,53 @@ For a smaller overview-only setup, run `npm run boundaries:barangays` instead of
 ## Make a map
 
 1. **Places:** choose an Area and Map level. Search by name or PSGC code; ambiguous names need a specific code. The province layer includes independent cities so their areas are represented.
-2. **Data:** download a template or import a CSV. Confirm the identifier and statistic columns. Review unmatched, wrong-level, outside-scope, duplicate and invalid-value rows before publishing. **Try sample data** creates illustrative numbers only.
-3. **Edit:** click a place, or focus a boundary and press Enter. Apply a value/custom label; a blank value explicitly clears the statistic, and zero remains valid. Applied manual edits take precedence over the CSV.
-4. **Appearance:** choose colors, classification, labels and border styles. Customize the legend, then use **Map text and layout** for the title, subtitle and source. **Arrange map** moves layout elements; arrow keys nudge, Shift moves farther and Escape finishes.
-5. **Export:** frame the map using pan/zoom, optionally enable page preview, choose PNG/SVG and dimensions, then download. Changing aspect ratio may add margins to retain the view. Editor handles are removed from output.
+2. **Data:** download a template or import CSV/XLSX. Choose the worksheet, matching method, columns and import mode. Review matches, exclusions and statistics before **Apply reviewed import**. The existing map stays intact until Apply. **Try sample data** creates illustrative numbers only.
+3. **Edit:** click a place, or focus a boundary and press Enter. Apply a value/custom label; a blank value explicitly clears the statistic, and zero remains valid. Manual values take precedence in ordinary Statistics mode. The linked Data table supports searchable, paged edits and map selection.
+4. **Appearance:** choose colors, classification, labels and border styles. Use **Map tools and selection** for bulk edits and visibility. Customize the legend, callouts or inset, then use **Map text and layout** for the title, subtitle and source. **Arrange map** moves layout elements; arrow keys nudge, Shift moves farther and Escape finishes.
+5. **Export:** frame the map using pan/zoom, optionally enable page preview, choose PNG/JPEG/SVG and dimensions, then download. Print opens the browser's native dialog; choose Save as PDF there. Changing aspect ratio may add margins to retain the view. Editor selection outlines and layout handles are removed from output.
 6. **Save:** download an editable JSON project. Open restores its data, appearance and camera. Apply unfinished fields before saving a file; local recovery separately retains drafts.
 
 Example CSV — these numbers are illustrative:
 
 ```csv
-psgc_code,name,value,label
-0702200000,Cebu,1250,Study area
-1381300000,Quezon City,3200,Priority area
+psgc_code,name,value_2020,value_2025,category,label
+0702200000,Cebu,1250,1350,Study area,Example only
+1381300000,Quezon City,3200,3360,Priority area,Example only
 ```
 
-PSGC means **Philippine Standard Geographic Code**: it identifies a place, not its population. Keep codes as text to preserve leading zeros. Imports reject duplicate headers, inconsistent row widths and unfinished quotes; files above 25 MB are rejected. Generated issue metadata cannot be replaced by identically named input columns.
+### Import, review and compare
 
-**Data → Metric details and local recovery** stores a unit, reference period, source and automatic/explicit decimal preference. These labels do not convert the underlying numbers. Automatic formatting preserves small nonzero rates. Equal ranges, quantiles, continuous color, highlight and custom breaks are supported; custom display labels do not change their thresholds. Individual class styling supports up to 32 groups, and visible place labels are capped at 200 with overlap avoidance.
+Codes match exactly, preserving leading zeros. Name matching normalizes case and whitespace only; a parent name/code column narrows the candidates. Repeated names require an explicit choice or exclusion. There are no fuzzy or silent ambiguous joins. Matching uses the chosen map level, area and historical source names, so newer identifiers may have no geometry.
+
+Duplicate matched places are excluded by default. Explicitly choose the first or last row if appropriate. Nonblank nonnumeric entries in the chosen statistic column are excluded; blank cells remain missing and numeric zero is valid. Review the complete matching CSV and acknowledge exclusions before applying the remaining rows. Original accepted columns are retained alongside resolved place codes. Choose **Category overlay · keep statistics** and the category-name column to assign groups without replacing numeric rows, comparison settings or manual statistics; blank categories leave existing assignments unchanged.
+
+Under **Compare two reference periods**, choose two columns and name both periods. Use columns with the same metric, unit, geographic coverage and observation basis. Absolute change is current minus baseline. Percentage change is `(current − baseline) / baseline × 100`; zero or negative baselines, missing/non-numeric values and nonfinite results remain missing. A zero current value with a positive baseline is a valid −100% change. Custom labels and manual statistics are retained, but manual numeric overrides are ignored while comparison is active. Edit baseline/current cells in the table; turning comparison off restores the original statistic column and metadata.
+
+CSV/XLSX limits are 25 MB, 50,000 data rows, 128 columns, 1 million cells and 2,000 characters per cell. The reader runs in a worker with a 15-second timeout. XLSX archives are checked against a 150 MB expanded-data limit, and one worksheet is imported at a time. XLSX uses displayed cell text, including formatted zero padding; zeros already removed from an identifier cannot be reconstructed. Formulas are not calculated: recalculate and save in Excel first if cached results may be stale. CSV parsing rejects duplicate/blank headers, inconsistent row widths and unfinished quotes. Generated issue metadata cannot be replaced by identically named input columns.
+
+### Categories and bulk tools
+
+Choose **Appearance → Map colors → Categories**. Rename/recolor the active group, choose solid, diagonal stripes, dots or crosshatch, and reorder groups. Enable **Paint places with active category**, or choose Paint, Erase or Pick category in **Map tool**. With painting off, select a place and use **Assign category / Remove assignment** for keyboard editing. Escape returns to Inspect. Dragging pans in ordinary paint/inspect modes; rectangle/lasso modes use the drag to select.
+
+Select places by clicking, drawing a rectangle/lasso, choosing a parent area, or searching the bulk list. Rectangle/lasso selection uses each feature's bounds center; the searchable list reaches places that are awkward to select on the map. The list displays up to 100 matches, while **Select filtered places** includes every matching place. Apply a category to the selection or hide/isolate it. Hidden places retain their statistics and category assignments and remain available in the list for restoration. **Show all places** clears visibility restrictions. Visibility is saved; the temporary selection and active editing tool are not.
+
+The category legend includes used groups in the visible area and an optional **Unassigned** entry. Category labels show group names; tooltips keep categories and actual statistics distinct. Switching back to **Statistics** preserves both datasets. Group styling, assignments and mode survive JSON, local recovery and Undo/Redo. Painting starts off after loading, recovery or history navigation. Deleting a group unassigns its places; Undo restores it. Projects support up to 32 categories, including groups added by an import or merge.
+
+PSGC means **Philippine Standard Geographic Code**: it identifies a place, not its population. **Data → Metric details and local recovery** stores a unit, period, source and decimal preference; these labels do not convert numbers. Automatic formatting preserves small nonzero rates. Equal ranges, quantiles, natural breaks (Jenks), continuous color, highlight and custom breaks are supported. Custom display labels do not change thresholds. Individual class styling supports up to 32 groups; ordinary visible labels are capped at 200 with overlap avoidance. Callouts prioritize small places and display at most 24, often fewer when space is limited. The inset uses the selected place's loaded geometry and respects hidden/isolation settings.
+
+### Export areas
+
+Custom image dimensions range from 640 to 5,000 pixels per side. PNG/SVG support transparent backgrounds; JPEG is flattened onto the chosen background. Native Print/Save as PDF depends on the browser's print settings; it is not a separate PDF download service.
+
+**Batch export areas** packages the current map level for selected regions, provinces/independent cities, or cities/municipalities into one ZIP, using the selected PNG/JPEG/SVG format. Each map is fitted separately, so scales and classification ranges may differ. Hidden/isolation settings apply; a selection that leaves an area empty fails with an explanation. Batches allow at most 100 areas and 128 MB of accumulated map data. A source/area manifest accompanies the maps. Cancel or failure restores the working map; cancelling does not download a partial ZIP.
 
 ## Projects, recovery and privacy
 
 Applied work and drafts can be recovered from one IndexedDB copy in this browser origin. On reload, choose Restore map or Discard recovery. Recovery is separate from a project-file download; storage failures are shown. Clear the copy under Metric details and local recovery. New edits create a new copy. Undo/Redo history is bounded to 30 steps/16 MB, retaining one larger current state when necessary.
 
-CSV statistics and project data are processed in the browser; the editor does not upload them to an application service. A hosted visit still requests static app/boundary assets, and first use is not an offline installation. Saving JSON or exporting an image writes a download to your device. Avoid sharing files or screenshots containing private data in public issues.
+Drop one CSV/XLSX file onto the workspace to begin import review, or a JSON project to use the guarded Open flow. **Merge** reviews a JSON candidate before changing the current map. Choose categories only or compatible statistics plus categories, and explicitly choose which project wins conflicts. Combined groups must fit the 32-category limit. Statistics need compatible column names, metric name, unit, periods, source and comparison settings, with resolved, unique identifiers. Category IDs are remapped safely; the current layout, camera and visibility remain in place. Undo restores the previous project after an applied merge.
+
+CSV/XLSX statistics and project data are processed in the browser; the editor does not upload them to an application service. The XLSX parser is self-hosted and loaded only by its worker. A hosted visit still requests static app/boundary assets, and first use is not an offline installation. Saving JSON or exporting a map writes a download to your device. Avoid sharing files or screenshots containing private data in public issues.
 
 ## Boundary source and coverage
 
@@ -90,6 +117,10 @@ Overview geometry retains the upstream 0.005° simplification. The native ADM4 r
 
 The source reports missing polygons, repeated PSGC assignments and approximate matches. Polygon count is not a count of unique current administrative units. Independent-city geographic province nesting does not imply administrative subordination. A saved-source mismatch is disclosed when opening a project. Review the generated `data/generated/boundary_coverage_report.json` and source metadata before making accuracy claims.
 
+**Boundary details → Compare with a newer official PSGC reference** shows the bundled reference status and links to PSA. The verified [official release page](https://psa.gov.ph/classification/psgc) announces Q3 2026, as of 30 September 2026. The recorded download attempts on 26 October returned HTTP 403, and an ordinary browser visit remained at security verification. No current workbook rows, counts or crosswalks were fabricated. The map still uses the 2023 geometry above.
+
+The reusable [reference tool](tools/geography-reference.mjs) can later ingest the official workbook with an explicit SHA256 pin, validate a complete hierarchy, and atomically produce a compact reference plus exact-code reconciliation CSV/notes. It reports name/level/encoded-parent discrepancies, missing geometry and identifiers absent from the reference; it never infers a name-based crosswalk or replaces geometry. Failed or changed-source builds preserve existing outputs. See [reference instructions and source status](data/reference/README.md).
+
 ## Development and verification
 
 ```powershell
@@ -97,7 +128,7 @@ npm test
 npm run boundaries:check
 ```
 
-`npm test` runs local fixtures and regressions for imports/projects, classification, UI state, recovery, navigation, geometry, loading races, binary readers, staged publication and server requests. It does not certify real-device accessibility, every browser, long-session memory behavior or current legal geography.
+`npm test` runs local fixtures and regressions for imports/projects, exact matching, XLSX reading, comparison edge cases, merges, bulk editing/visibility, patterns/layout, exports/batch cancellation, classification, recovery, reference reconciliation, navigation, geometry, loading races, binary readers, staged publication and server requests. It does not certify real-device accessibility, every browser, long-session memory behavior or current legal geography.
 
 `boundaries:check` is **read-only** and requires the complete built package. It verifies indexed coarse/detail files, hashes, membership, provenance and original detailed geometry. `boundaries:full` builds the pinned complete package and then checks it. `npm run check` is the shorter syntax/import/fixture pass.
 
@@ -114,20 +145,22 @@ This general importer produces reconciliation outputs; it does not rebuild the p
 - `index.html`, `styles.css`, `src/`: static editor, map/data logic, exports and project recovery.
 - `tools/`: pinned boundary builders, native SHP/DBF reader, validators, fault tests and local checks.
 - `data/raw/`, `data/generated/`: ignored local source/build files; their READMEs describe the package.
+- `data/reference/`: newer official-source status and instructions; verified hierarchy/reconciliation outputs only when a pinned workbook can be ingested.
 - `sample-data/`: illustrative CSVs and deliberate matching-error examples.
 - `assets/fonts/`: self-hosted fonts and their license notices.
+- `assets/vendor/`: pinned SheetJS CE 0.20.3 mini, Apache-2.0 license and source/hash record.
 - `docs/images/`: public-safe showcase screenshots using illustrative statistics.
 - `.github/workflows/pages.yml`: tests, complete pinned build and GitHub Pages deployment on `master`.
 
 ## Next work
 
-- A verified newer official hierarchy, explicit crosswalks and better scope-level coverage reporting.
+- Retrieve and validate the newer official workbook when PSA access permits, then review its reconciliation against historical geometry.
 - Broader keyboard/screen-reader, real-touch, Firefox/Safari and export-image verification.
 - Measured vertex/memory budgets and worker/tile rendering only where profiling justifies them.
-- Publication tools such as insets, callouts and richer layout templates.
+- Reusable publication layout templates beyond the implemented manual layout, inset and callout controls.
 
 [MAP_MAKER_PLAN.md](MAP_MAKER_PLAN.md) separates implemented behavior from longer-term proposals. Contributions should preserve source records, local-first handling and explicit coverage limitations. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## License and attribution
 
-App code: **MIT**, see [LICENSE](LICENSE). Boundary data retains PSA/NAMRIA attribution and source terms; an upstream repository's MIT code license is not a blanket license for its data. Font notices are in [assets/fonts/README.md](assets/fonts/README.md). Check source terms and reconciliation evidence before redistributing a derived dataset.
+App code: **MIT**, see [LICENSE](LICENSE). SheetJS Community Edition 0.20.3 mini is vendored under [Apache-2.0](assets/vendor/SheetJS-LICENSE.txt), with its pinned upstream URL and SHA256 in [sheetjs-source.json](assets/vendor/sheetjs-source.json). Boundary data retains PSA/NAMRIA attribution and source terms; an upstream repository's MIT code license is not a blanket license for its data. The newer PSA reference has its own CC BY 4.0 attribution/status, separate from historical geometry. Font notices are in [assets/fonts/README.md](assets/fonts/README.md). Check source terms and reconciliation evidence before redistributing a derived dataset.

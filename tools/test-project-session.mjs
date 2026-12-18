@@ -34,6 +34,56 @@ function fixture() {
   return { context, state, session, workspace, nodes, documentEvents, windowEvents, timers, defaults };
 }
 
+await test("category mutations queue recovery, round-trip history and reset on New", async () => {
+  const { context, state, session, workspace, nodes } = fixture();
+  let stored;
+  context.recoveryStore = async (action, value) => { if (action === "put") stored = plain(value); };
+  context.featureByCode = (code) => ({ code });
+  await context.initializeProjectSession();
+  state.mapMode = "categories";
+  state.categoryGroups[0].name = "Priority";
+  state.placeOverrides = { "0702200000": { value: "0", label: "Keep" } };
+  context.assignPlaceCategory("0702200000", "group-1");
+  assert.equal(session.pending, true, "assignment must queue recovery even without a bubbling click/change event");
+  await context.flushProjectSession();
+  assert.equal(stored.payload.state.mapMode, "categories");
+  assert.equal(stored.payload.state.placeCategories["0702200000"], "group-1");
+  state.categoryGroups[0].name = "Updated"; await context.flushProjectSession();
+  workspace.categoryPaint = true;
+  await context.moveProjectHistory(-1);
+  assert.equal(state.categoryGroups[0].name, "Priority"); assert.equal(workspace.categoryPaint, false);
+  await context.moveProjectHistory(1); assert.equal(state.categoryGroups[0].name, "Updated");
+  await nodes.get("confirmNewProjectButton").listeners.get("click")(); await context.flushProjectSession();
+  assert.equal(state.mapMode, "statistics"); assert.deepEqual(plain(state.placeCategories), {});
+  assert.equal(state.categoryGroups[0].name, "Group 1"); assert.equal(workspace.categoryPaint, false);
+  await context.moveProjectHistory(-1);
+  assert.equal(state.mapMode, "categories"); assert.equal(state.placeCategories["0702200000"], "group-1");
+  assert.equal(state.placeOverrides["0702200000"].value, "0", "history preserves actual statistics alongside categories");
+  const saved = context.projectPayload();
+  context.applySessionState(saved.state);
+  assert.deepEqual(plain(state.categoryGroups), plain(saved.state.categoryGroups));
+});
+
+await test("history navigation is ignored while a saved state is being applied", async () => {
+  const { context, state, session } = fixture();
+  context.recoveryStore = async () => undefined;
+  await context.initializeProjectSession();
+  state.projectName = "First map"; await context.flushProjectSession();
+  state.projectName = "Second map"; await context.flushProjectSession();
+  const originalCursor = session.cursor, originalHistory = [...session.history], originalSignature = session.signature;
+  let flushes = 0;
+  const flush = context.flushProjectSession;
+  context.flushProjectSession = async () => { flushes++; return flush(); };
+  session.applying = true;
+  await context.moveProjectHistory(-1); await context.moveProjectHistory(1);
+  assert.equal(state.projectName, "Second map"); assert.equal(session.cursor, originalCursor);
+  assert.deepEqual([...session.history], originalHistory); assert.equal(session.signature, originalSignature);
+  assert.equal(flushes, 0, "an in-progress apply must not queue a nested history flush");
+  session.applying = false;
+  await context.moveProjectHistory(-1);
+  assert.equal(state.projectName, "First map", "normal history navigation resumes once apply finishes");
+});
+
 await test("camera, metric persistence and native precision choices", async () => {
   const { context, state } = fixture();
   state.numberPrecision = "2";

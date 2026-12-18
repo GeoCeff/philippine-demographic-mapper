@@ -108,6 +108,7 @@ function applySessionState(settings, drafts = []) {
 }
 
 async function moveProjectHistory(amount) {
+  if (projectSession.applying) return;
   await flushProjectSession();
   const next = projectSession.cursor + amount;
   if (next < 0 || next >= projectSession.history.length) return;
@@ -162,6 +163,7 @@ function bindProjectSession() {
   for (const id of ["projectSaveStatus", "newProjectButton", "undoProjectButton", "redoProjectButton", "recoveryDialog", "recoveryProjectName", "restoreRecoveryButton", "discardRecoveryButton", "newProjectDialog", "cancelNewProjectButton", "saveNewProjectButton", "confirmNewProjectButton", "focusMapButton", "mapCanvas", "pagePreviewInput", "borderPresetSelect", "metricUnitInput", "metricPeriodInput", "metricSourceInput", "numberPrecisionSelect", "sourceVersionNotice", "clearRecoveryButton"]) el[id] = document.getElementById(id);
   for (const type of ["input", "change", "click", "pointerup", "wheel"]) document.addEventListener(type, queueProjectSession);
   document.addEventListener("keydown", (event) => {
+    if (projectSession.applying || document.querySelector?.("dialog[open]")) return;
     if (el.recoveryDialog.open || el.newProjectDialog.open || el.boundaryDialog?.open || el.replaceDataDialog?.open) return;
     if (event.key === "Escape" && workspaceUi.focusMap && !workspaceUi.isOpen && !layoutEditor.enabled) setMapFocus(false);
     if (!(event.ctrlKey || event.metaKey) || event.altKey || !["z", "y"].includes(event.key.toLowerCase()) || event.target.closest?.("input,textarea,select,[contenteditable]")) return;

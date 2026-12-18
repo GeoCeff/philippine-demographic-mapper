@@ -1,0 +1,5 @@
+psgc_code,name,year_2020,year_2025,label
+0702200000,Cebu,100,125,Illustrative example only
+0701200000,Bohol,0,10,Illustrative zero baseline
+0706100000,Siquijor,,5,Illustrative missing baseline
+0704600000,Negros Oriental,20,0,Illustrative current zero

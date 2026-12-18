@@ -27,8 +27,13 @@
     <script src="src/render-utils.js" defer></script>
     <script src="src/map-performance.js" defer></script>
     <script src="src/export.js" defer></script>
+    <script src="src/map-editing.js" defer></script>
+    <script src="src/map-presentation.js" defer></script>
     <script src="src/ui.js" defer></script>
     <script src="src/project-session.js" defer></script>
+    <script src="src/data-workspace.js" defer></script>
+    <script src="src/project-workspace.js" defer></script>
+    <script src="src/geography-reference.js" defer></script>
     <script src="src/app.js" defer></script>
   </head>
   <body>
@@ -42,14 +47,17 @@
           <span class="visually-hidden">Project name</span>
           <input id="projectNameInput" type="text" value="Philippines by province" aria-label="Project title" autocomplete="off">
           <span id="projectSaveStatus" class="project-save-status" role="status">Local recovery is starting…</span>
+          <span id="projectDropStatus" class="project-save-status" role="status"></span>
         </label>
         <label class="theme-control"><span class="visually-hidden">Interface theme</span><select id="themeSelect" aria-label="Interface theme" title="Interface theme; map and export colors stay as you set them"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
         <nav class="project-actions" aria-label="Project actions">
           <button id="loadProjectButton" type="button" title="Open an editable project file">Open</button>
+          <button id="mergeProjectButton" type="button" title="Review and combine another project's categories or statistics">Merge</button>
           <button id="saveProjectButton" type="button" title="Save an editable project file">Save</button>
           <button id="openExportButton" class="primary-button" type="button">Export map</button>
         </nav>
         <input id="projectInput" type="file" accept=".json,application/json" hidden>
+        <input id="mergeProjectInput" type="file" accept=".json,application/json" hidden>
       </header>
 
       <div class="editor-layout">
@@ -104,12 +112,32 @@
 
             <section id="panel-data" class="task-panel" role="tabpanel" aria-labelledby="tab-data" tabindex="0" hidden>
               <p class="panel-intro"><span class="eyebrow">02 — Statistics</span>Give your map meaning.</p>
-              <p class="note">Import a CSV with place codes and one statistic, or download a ready-to-fill template. Keep leading zeros in place codes.</p>
-              <div class="stacked-actions">
+              <p class="note">Import CSV or XLSX statistics and categories, with place codes or reviewed exact names and parent areas. Keep leading zeros in place codes. Files are read locally; formulas are not calculated.</p>
+              <div id="dataDropZone" class="stacked-actions" aria-label="Drop one CSV or XLSX file here">
                 <button id="downloadTemplateButton" type="button">Download CSV template</button>
-                <label class="file-upload primary-button"><span>Import CSV</span><input id="csvInput" type="file" accept=".csv,text/csv" aria-label="Import CSV"></label>
+                <label class="file-upload primary-button"><span>Import CSV or XLSX</span><input id="csvInput" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Import CSV or XLSX"></label>
                 <button id="loadExampleValues" type="button">Try sample data</button>
               </div>
+              <p id="dataWorkspaceStatus" class="note" role="status" aria-live="polite"></p>
+              <div id="pendingImportControls" class="field-group" hidden>
+                <h3>Review before applying</h3>
+                <p class="note">The first row contains column names. XLSX values use displayed text (including formatted leading zeros); zeros already removed in Excel cannot be recovered. Cached formula results may be stale: recalculate and save in Excel first. Limit: 25 MB, 50,000 rows, 128 columns and 1 million cells.</p>
+                <label class="field"><span>Worksheet</span><select id="importSheetSelect"></select></label>
+                <label class="field"><span>Match places by</span><select id="importMatchModeSelect" data-import-setting="matchMode"><option value="code">Exact place code</option><option value="name">Exact name, with parent context</option></select></label>
+                <label class="field"><span>Place identifier column</span><select id="importKeySelect" data-import-setting="keyColumn"></select></label>
+                <label id="importParentField" class="field"><span>Parent name or code column (recommended)</span><select id="importParentSelect" data-import-setting="parentColumn"></select></label>
+                <label class="field"><span>Import as</span><select id="importDataModeSelect" data-import-setting="mode"><option value="numeric">Statistics · replace source data</option><option value="category">Category overlay · keep statistics</option></select></label>
+                <label id="importValueField" class="field"><span>Statistic column</span><select id="importValueSelect" data-import-setting="valueColumn"></select></label>
+                <label id="importCategoryField" class="field"><span>Category names column</span><select id="importCategorySelect" data-import-setting="categoryColumn"></select></label>
+                <label class="field"><span>Repeated matched places</span><select id="importDuplicateSelect" data-import-setting="duplicates"><option value="exclude">Exclude all repeated places</option><option value="first">Keep the first row (explicit choice)</option><option value="last">Keep the last row (explicit choice)</option></select></label>
+                <p id="pendingImportSummary" class="note" role="status"></p>
+                <div id="pendingImportRows" class="data-table-scroll" tabindex="0" aria-label="Import review table"></div>
+                <div class="export-grid"><button id="importReviewPrevious" type="button">Previous rows</button><button id="importReviewNext" type="button">Next rows</button></div>
+                <label id="acknowledgeSkippedField" class="toggle"><input id="acknowledgeSkippedInput" type="checkbox"><span>I reviewed the excluded rows and want to apply the remaining matches.</span></label>
+                <div class="export-grid"><button id="applyImportButton" type="button" class="primary-button">Apply reviewed import</button><button id="cancelImportButton" type="button">Cancel import</button></div>
+                <button id="downloadImportReviewButton" type="button">Download complete matching review</button>
+              </div>
+              <p id="importProvenanceNotice" class="note"></p>
               <p id="dataKindNotice" class="note">No data added yet. Sample numbers are illustrative, not demographic observations.</p>
               <label class="field"><span>Statistic name</span><input id="statisticLabelInput" type="text" value="Value" maxlength="60" placeholder="e.g. Population density" aria-describedby="statisticNameHelp"></label>
               <details class="more-options"><summary>Metric details and local recovery</summary><div class="disclosure-content">
@@ -135,11 +163,67 @@
                   <button id="exportIssuesButton" type="button">Download rows needing attention</button>
                 </div>
               </details>
+              <details id="periodComparisonControls" class="more-options" hidden>
+                <summary>Compare two reference periods</summary>
+                <div class="disclosure-content">
+                  <p class="note">Compare two columns for the same places and metric. Confirm both columns use the same unit and coverage. Missing values stay missing. Percentage change uses (current − baseline) / baseline × 100 and needs a positive baseline; zero and negative baselines stay missing.</p>
+                  <label class="field"><span>Baseline column</span><select id="comparisonBaselineSelect"></select></label>
+                  <label class="field"><span>Baseline reference period</span><input id="comparisonBaselinePeriod" type="text" maxlength="60" placeholder="e.g. 2020 census"></label>
+                  <label class="field"><span>Current column</span><select id="comparisonCurrentSelect"></select></label>
+                  <label class="field"><span>Current reference period</span><input id="comparisonCurrentPeriod" type="text" maxlength="60" placeholder="e.g. 2025 census"></label>
+                  <label class="field"><span>Calculation</span><select id="comparisonMethodSelect"><option value="absolute">Absolute change · current minus baseline</option><option value="percent">Percentage change · positive baseline</option></select></label>
+                  <div class="export-grid"><button id="applyComparisonButton" type="button">Apply comparison</button><button id="clearComparisonButton" type="button">Show statistic column</button></div>
+                  <p class="note">Manual statistic values are ignored while comparison is active; saved edits and custom labels are preserved. Turn comparison off to use manual values again.</p>
+                  <p id="comparisonActiveNotice" class="note" role="status"></p>
+                </div>
+              </details>
+              <details class="more-options">
+                <summary>Linked editable data table</summary>
+                <div class="disclosure-content">
+                  <label class="field"><span>Search table</span><input id="dataTableSearch" type="search" placeholder="Place, parent or code"></label>
+                  <label class="field"><span>Rows</span><select id="dataTableFilter"><option value="all">All places in this area</option><option value="mapped">With statistic/category</option><option value="missing">Missing statistic/category</option><option value="selected">Selected place</option></select></label>
+                  <p id="dataTableCount" class="note" role="status"></p>
+                  <div id="linkedDataTable" class="data-table-scroll" tabindex="0" aria-label="Editable map data"></div>
+                  <div class="export-grid"><button id="dataTablePrevious" type="button">Previous places</button><button id="dataTableNext" type="button">Next places</button></div>
+                </div>
+              </details>
             </section>
 
             <section id="panel-appearance" class="task-panel" role="tabpanel" aria-labelledby="tab-appearance" tabindex="0" hidden>
               <p class="panel-intro"><span class="eyebrow">03 — Design</span>Make it your own.</p>
-              <div class="field-group">
+              <label class="field"><span>Map colors</span><select id="mapModeSelect"><option value="statistics">Statistics</option><option value="categories">Categories · color places by hand</option></select></label>
+              <details class="more-options" open>
+                <summary>Map tools and selection</summary>
+                <div class="disclosure-content">
+                  <label class="field"><span>Map tool</span><select id="mapToolSelect"><option value="inspect">Inspect places</option><option value="paint">Paint active category</option><option value="erase">Erase category assignment</option><option value="eyedropper">Pick category from map</option><option value="select">Select multiple places</option><option value="rectangle">Rectangle selection</option><option value="lasso">Lasso selection</option></select></label>
+                  <p class="note">Paint, erase and pick category use Categories mode. Selection tools keep your data unchanged. Rectangle/lasso select places by their map center; the list reaches small islands. Escape returns to Inspect.</p>
+                  <p id="bulkStatus" class="note" role="status"></p>
+                  <div class="export-grid"><button id="selectAllPlacesButton" type="button">Select all in area</button><button id="clearBulkSelectionButton" type="button">Clear selection</button></div>
+                  <label class="field"><span>Parent area</span><select id="bulkParentSelect"></select></label>
+                  <button id="selectParentChildrenButton" type="button">Select this area's children</button>
+                  <div class="export-grid"><button id="bulkAssignCategoryButton" type="button">Assign active category</button><button id="bulkClearCategoryButton" type="button">Clear selected categories</button></div>
+                  <div class="export-grid"><button id="hideSelectedButton" type="button">Hide selected</button><button id="isolateSelectedButton" type="button">Isolate selected</button><button id="restoreSelectedButton" type="button">Show selected</button><button id="showAllPlacesButton" type="button">Show all places</button></div>
+                  <p class="note">Hide and isolate affect the map and exports, keeping statistics and categories. Isolation applies to this map level. Show all clears hidden places and isolation throughout the project.</p>
+                  <label class="field"><span>Filter places by name, code or parent</span><input id="bulkPlaceFilter" type="search" placeholder="e.g. Cebu or a PSGC code"></label>
+                  <button id="selectFilteredPlacesButton" type="button">Select filtered places</button>
+                  <p id="bulkListStatus" class="note" role="status"></p>
+                  <div id="bulkPlaceList" class="disclosure-content" aria-label="Selectable places"></div>
+                </div>
+              </details>
+              <div id="categoryControls" class="field-group" hidden>
+                <p class="note">Named color groups are independent of your statistics. Only groups used in this area appear in the legend.</p>
+                <label class="field"><span>Active category</span><select id="categoryGroupSelect"></select></label>
+                <label class="field"><span>Category name</span><input id="categoryNameInput" type="text" maxlength="160"></label>
+                <label class="field color-field"><span>Category color</span><input id="categoryColorInput" type="color" value="#466db2"></label>
+                <label class="field"><span>Category pattern</span><select id="categoryPatternSelect"><option value="solid">Solid</option><option value="diagonal">Diagonal stripes</option><option value="dots">Dots</option><option value="crosshatch">Crosshatch</option></select></label>
+                <div class="export-grid"><button id="categoryUpButton" type="button">Move category up</button><button id="categoryDownButton" type="button">Move category down</button></div>
+                <div class="export-grid"><button id="addCategoryButton" type="button">Add category</button><button id="removeCategoryButton" type="button">Delete category</button></div>
+                <p class="note">Deleting a category unassigns its places. Undo restores it. Up to 32 categories.</p>
+                <label class="toggle"><input id="categoryPaintInput" type="checkbox" aria-describedby="categoryPaintHelp"><span>Paint places with active category</span></label>
+                <p id="categoryPaintHelp" class="note">Painting is off by default. Turn it on, then click a place or focus its boundary and press Enter/Space. Drag to pan. Escape stops painting.</p>
+                <p id="categoryStatus" class="note" role="status"></p>
+              </div>
+              <div id="statisticsColors" class="field-group">
                 <label class="field"><span>Color palette</span><select id="paletteSelect"></select></label>
                 <div id="palettePreview" class="palette-preview" aria-hidden="true"></div>
                 <label class="toggle"><input id="reverseColorsInput" type="checkbox"><span>Reverse colors</span></label>
@@ -148,6 +232,7 @@
                 <option value="none">No labels</option><option value="name">Place names</option>
                 <option value="value">Statistics</option><option value="both">Names and statistics</option>
                 <option value="custom">Custom labels only</option>
+                <option value="callout">Small-place callouts</option>
               </select></label>
               <label class="field range-field"><span>Label size</span><input id="labelSizeInput" type="range" min="6" max="24" value="10"></label>
               <label class="toggle"><input id="showMapLegendInput" type="checkbox" checked><span>Show legend on map and exports</span></label>
@@ -158,12 +243,14 @@
                   <label class="field"><span>Legend title</span><input id="legendTitleInput" type="text" maxlength="160" placeholder="Use statistic name"></label>
                   <p class="note">Leave the title or a group label blank to use its automatic text. Editing a label does not change the numbers or color breaks.</p>
                   <label class="field range-field"><span>Legend size <output id="legendScaleOutput" for="legendScaleInput">1.0×</output></span><input id="legendScaleInput" type="range" min="0.6" max="2" step="0.1" value="1"></label>
+                  <label class="field"><span>Legend columns</span><input id="legendColumnsInput" type="number" min="1" max="4" step="1" value="1"></label>
+                  <p class="note">Columns reduce automatically when the map is narrow. Category order follows Move category up/down.</p>
                   <label class="field color-field"><span>Legend text color</span><input id="legendTextColorInput" type="color" value="#20231f"></label>
                   <label class="field color-field"><span>Legend card color</span><input id="legendBackgroundColorInput" type="color" value="#ffffff"></label>
                   <label class="field range-field"><span>Card opacity <output id="legendOpacityOutput" for="legendBackgroundOpacityInput">92%</output></span><input id="legendBackgroundOpacityInput" type="range" min="0" max="1" step="0.01" value="0.92"></label>
-                  <label class="toggle"><input id="legendShowMissingInput" type="checkbox" checked><span>Show places without a statistic in legend</span></label>
+                  <label class="toggle"><input id="legendShowMissingInput" type="checkbox" checked><span id="legendShowMissingText">Show places without a statistic in legend</span></label>
                   <div id="legendMissingOptions"><label class="field"><span>Missing-statistic label</span><input id="legendMissingLabelInput" type="text" maxlength="160" placeholder="No statistic" value="No statistic"></label></div>
-                  <details class="more-options">
+                  <details id="statisticsLegendGroups" class="more-options">
                     <summary>Color groups and labels</summary>
                     <div class="disclosure-content">
                       <p id="classControlsStatus" class="note">Group colors also change the map. Empty labels use the calculated ranges.</p>
@@ -192,14 +279,20 @@
                   <button id="applyLayoutPresetButton" type="button">Apply position preset</button>
                   <button id="resetLayoutButton" type="button">Reset layout positions</button>
                   <p class="note">Outside Arrange mode, dragging pans the map. Layout positions are kept in saved projects and map downloads.</p>
+                  <label class="toggle"><input id="showInsetInput" type="checkbox"><span>Show a selected-place detail inset</span></label>
+                  <button id="useSelectedInsetButton" type="button">Use selected place for inset</button>
+                  <p id="insetStatus" class="note" role="status"></p>
+                  <div class="export-grid"><label class="field"><span>Inset from left (%)</span><input id="insetXInput" type="number" min="0" max="100" value="72"></label><label class="field"><span>Inset from top (%)</span><input id="insetYInput" type="number" min="0" max="100" value="62"></label></div>
                 </div>
               </details>
               <details class="more-options">
                 <summary>More options</summary>
                 <div class="disclosure-content">
+                  <div id="statisticsClassification">
                   <label class="field"><span>Color grouping</span><select id="classificationSelect" aria-describedby="classificationHelp">
                     <option value="equal">Equal value ranges</option>
                     <option value="quantile">Equal numbers of places</option>
+                    <option value="natural">Natural breaks (Jenks)</option>
                     <option value="continuous">Smooth color scale</option>
                     <option value="highlight">Highlight places with values</option>
                     <option value="custom">Custom break values</option>
@@ -207,10 +300,11 @@
                   <p id="classificationHelp" class="note">Equal value ranges split the full statistic range into equal-sized groups.</p>
                   <div id="thresholdsField" hidden><label class="field"><span>Break values</span><input id="customThresholdsInput" type="text" value="" placeholder="10, 25, 50" aria-describedby="breakHelp"></label><p id="breakHelp" class="note">Separate values with commas.</p></div>
                   <div id="binsField"><label class="field range-field"><span>Number of color groups <output id="binsOutput" for="binsInput">7</output></span><input id="binsInput" type="range" min="3" max="7" value="7"></label></div>
+                  </div>
                   <label class="field"><span>Boundary preset</span><select id="borderPresetSelect"><option value="custom">Custom</option><option value="clean">Clean · subtle boundaries</option><option value="detailed">Detailed · clear boundaries</option><option value="print">Print · dark boundaries</option></select></label>
                   <label class="field color-field"><span>Boundary color</span><input id="borderColorInput" type="color" value="#ffffff"></label>
                   <label class="field"><span>Boundary width</span><input id="borderWidthInput" type="number" min="0" max="8" step="0.25" value="0.45"></label>
-                  <label class="field color-field"><span>Missing-data color</span><input id="missingColorInput" type="color" value="#e8ebe6"></label>
+                  <label class="field color-field"><span id="missingColorLabel">Missing-data color</span><input id="missingColorInput" type="color" value="#e8ebe6"></label>
                   <label class="field color-field"><span>Selected-place color</span><input id="highlightColorInput" type="color" value="#f05a41"></label>
                   <label class="field color-field"><span>Background color</span><input id="backgroundColorInput" type="color" value="#ffffff"></label>
                   <label class="toggle"><input id="transparentInput" type="checkbox"><span>Transparent background</span></label>
@@ -224,19 +318,34 @@
               <p class="note">Pan and zoom to frame your map. Page preview shows the selected image shape before downloading.</p>
               <label class="toggle"><input id="pagePreviewInput" type="checkbox"><span>Preview export page</span></label>
               <p class="note">Legend and background settings are in <button class="text-button" type="button" data-open-panel="appearance">Appearance</button>.</p>
-              <label class="field"><span>Format</span><select id="exportFormatSelect"><option value="png">PNG image</option><option value="svg">SVG vector image</option></select></label>
+              <label class="field"><span>Format</span><select id="exportFormatSelect"><option value="png">PNG image</option><option value="jpeg">JPEG image · solid background</option><option value="svg">SVG vector image</option></select></label>
               <label class="field"><span>Size</span><select id="exportSizeSelect"><option value="square">Square · 1600 × 1600</option><option value="portrait" selected>Portrait · 1600 × 2000</option><option value="report">Report · 2400 × 1800</option><option value="custom">Custom size</option></select></label>
               <div id="customExportSize" class="export-grid" hidden>
                 <label class="field"><span>Width in pixels</span><input id="exportWidthInput" type="number" min="640" max="5000" step="10" value="1600"></label>
                 <label class="field"><span>Height in pixels</span><input id="exportHeightInput" type="number" min="640" max="5000" step="10" value="2000"></label>
               </div>
               <button id="downloadMapButton" class="primary-button full-width" type="button">Download PNG</button>
+              <button id="printMapButton" type="button">Print / Save as PDF…</button>
+              <p class="note">PDF uses your browser's print dialog. Choose Save as PDF and review paper size, margins and scaling. JPEG always uses the chosen background color.</p>
+              <p id="exportStatus" class="note" role="status"></p>
+              <details class="more-options"><summary>Batch export areas</summary><div class="disclosure-content">
+                <p class="note">Exports the current map level for each selected area into one ZIP, fitted to each area. Hidden/isolation settings still apply. Your current map is restored on completion or cancel.</p>
+                <label class="field"><span>Area type</span><select id="batchTypeSelect"><option value="province">Provinces / independent cities</option><option value="city">Cities / municipalities</option><option value="region">Regions</option></select></label>
+                <label class="field"><span>Areas to export</span><select id="batchScopesSelect" multiple size="6" aria-describedby="batchSelectionHelp"></select></label>
+                <p id="batchSelectionHelp" class="note">Use Ctrl/Command to choose several areas, or Shift for a range. Maximum 100 areas and 128 MB per ZIP.</p>
+                <button id="batchExportButton" type="button">Download area ZIP</button>
+              </div></details>
               <p class="note">To keep editing later, use Save in the topbar. Your project is saved as a JSON file.</p>
             </section>
 
             <section id="placeEditor" class="task-panel place-editor" aria-label="Selected place" hidden>
               <button id="backToControlsButton" class="back-button" type="button">← Back to controls</button>
               <div id="selectionDetails" class="selection-details"></div>
+              <div id="selectedCategoryControls" class="field-group" hidden>
+                <label class="field"><span>Assign category</span><select id="selectedCategorySelect"></select></label>
+                <div class="export-grid"><button id="assignCategoryButton" type="button">Assign category</button><button id="clearCategoryButton" type="button">Remove assignment</button></div>
+                <p class="note">Changes only the category; your statistic and annotation stay as entered.</p>
+              </div>
               <label class="field"><span>Statistic</span><input id="selectedPlaceValue" type="text" inputmode="decimal" placeholder="e.g. 1250.5" aria-describedby="placeValueSource"></label>
               <p id="placeValueSource" class="note">Applied edits take priority over your CSV. A blank statistic clears the value; missing is not zero.</p>
               <label class="field"><span>Custom label</span><input id="selectedPlaceLabel" type="text" maxlength="160" placeholder="Optional annotation" aria-describedby="customLabelHelp"></label>
@@ -264,6 +373,8 @@
               <button id="fitMapButton" type="button">Fit map</button>
               <button id="focusMapButton" type="button" aria-pressed="false">Focus map</button>
               <button id="arrangeMapButton" type="button" aria-pressed="false">Arrange map</button>
+              <button id="stopCategoryPaintButton" type="button" hidden>Stop painting</button>
+              <button id="showAllMapPlacesButton" type="button" hidden>Show all places</button>
               <button id="clearSelectionButton" type="button">Clear selection</button>
               <p id="layoutEditStatus" class="layout-edit-status" role="status" hidden></p>
             </div>
@@ -290,6 +401,20 @@
     <dialog id="boundaryDialog" aria-labelledby="boundaryDialogTitle">
       <h2 id="boundaryDialogTitle">About these boundaries</h2>
       <p>These are historical Philippine boundaries from 2023. Overview maps use simplified shapes; eligible close views load original detailed borders. Some polygons are missing and matches may need review. This is not the current official administrative hierarchy.</p>
+      <details class="more-options">
+        <summary>Compare with a newer official PSGC reference</summary>
+        <div class="disclosure-content">
+          <p id="geographyReferenceStatus" class="note" role="status" aria-live="polite">Reference status loads when boundary details open. A newer reference does not update map shapes or automatically remap your statistics.</p>
+          <p class="note"><a href="https://psa.gov.ph/classification/psgc" target="_blank" rel="noopener noreferrer">Official PSA PSGC releases</a> · <a href="data/reference/status.json" download>Download bundled reference status</a></p>
+          <div id="geographyReferenceDownloads" class="stacked-actions" hidden>
+            <a href="data/reference/snapshot.json" download>Download pinned hierarchy reference</a>
+            <a href="data/reference/reconciliation.csv" download>Download complete identifier crosswalk and review rows</a>
+            <a href="data/reference/reconciliation.md" download>Download reconciliation notes</a>
+          </div>
+          <p class="note">Reference attribution: Philippine Statistics Authority, Philippine Standard Geographic Code, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Historical map sources retain their own attribution. Parent-code comparisons describe encoded/geographic associations and do not establish political subordination.</p>
+          <button id="reloadGeographyReferenceButton" type="button">Reload bundled reference status</button>
+        </div>
+      </details>
       <details class="more-options"><summary>Source and coverage details</summary><p id="densityNote" class="note technical-note"></p></details>
       <button id="retryBoundariesButton" type="button">Retry boundary loading</button>
       <form method="dialog" class="dialog-actions"><button id="closeBoundaryDialogButton" class="primary-button" type="submit">Done</button></form>
@@ -310,10 +435,20 @@
       <p id="recoveryProjectName" class="note"></p>
       <div class="dialog-actions"><button id="discardRecoveryButton" type="button">Discard recovery</button><button id="restoreRecoveryButton" class="primary-button" type="button">Restore map</button></div>
     </dialog>
+    <dialog id="mergeProjectDialog" aria-labelledby="mergeProjectTitle">
+      <h2 id="mergeProjectTitle">Merge another project</h2>
+      <p id="mergeProjectFileName"></p><p id="mergeProjectSummary"></p>
+      <label class="field"><span>Content to merge</span><select id="mergeContentSelect"><option value="categories">Categories only</option><option value="all">Categories, statistics and annotations</option></select></label>
+      <label class="field"><span>When a place occurs in both projects</span><select id="mergeConflictSelect"><option value="current">Keep current assignments and values</option><option value="incoming">Use incoming assignments and values</option></select></label>
+      <p class="note">Group identifiers are remapped safely. Current drafts remain in this session; applied content is saved in project files.</p>
+      <p id="mergeProjectError" class="note" role="alert"></p>
+      <div class="dialog-actions"><button id="cancelMergeProjectButton" type="button">Cancel</button><button id="applyMergeProjectButton" class="primary-button" type="button">Merge content</button></div>
+    </dialog>
     <dialog id="newProjectDialog" aria-labelledby="newProjectTitle">
       <h2 id="newProjectTitle">Start a new map?</h2>
       <p>Save a project file to keep this map before starting a new one.</p>
       <div class="dialog-actions"><button id="cancelNewProjectButton" type="button">Cancel</button><button id="saveNewProjectButton" type="button">Save and start new</button><button id="confirmNewProjectButton" class="danger-button" type="button">Start new</button></div>
     </dialog>
+    <dialog id="batchProgressDialog" aria-labelledby="batchProgressTitle" aria-describedby="batchProgressText"><h2 id="batchProgressTitle">Exporting areas</h2><p id="batchProgressText" role="status" aria-live="polite"></p><button id="cancelBatchButton" type="button">Cancel export</button></dialog>
   </body>
 </html>

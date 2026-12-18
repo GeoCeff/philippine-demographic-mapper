@@ -22,6 +22,8 @@ async function init() {
   populateStaticControls();
   bindEvents();
   bindWorkspaceEvents();
+  if (typeof bindDataWorkspaceEvents === "function") bindDataWorkspaceEvents();
+  if (typeof bindProjectWorkspaceEvents === "function") bindProjectWorkspaceEvents();
   const boundaries = loadGeneratedBoundaryFeatures();
   render();
   await boundaries;
@@ -77,7 +79,7 @@ function cacheElements() {
     "selectionDetails",
     "reviewTable", "loadExampleValues", "downloadTemplateButton", "labelColumnSelect", "labelModeSelect", "labelSizeInput",
     "showMapLegendInput", "statisticLabelInput", "zoomInButton", "zoomOutButton", "retryBoundariesButton",
-    "selectedPlaceLabel", "selectedPlaceValue", "applyPlaceButton", "resetPlaceButton", "drilldownButton", "editStatus", "labelStatus"
+    "selectedPlaceLabel", "selectedPlaceValue", "placeValueSource", "applyPlaceButton", "resetPlaceButton", "drilldownButton", "editStatus", "labelStatus"
   ].forEach((id) => {
     el[id] = document.getElementById(id);
   });
@@ -135,14 +137,7 @@ function bindEvents() {
   el.csvInput.addEventListener("change", async (event) => {
     const file = event.target.files[0];
     if (!file) return;
-    if (file.size > 25_000_000) { el.dataKindNotice.textContent = "This CSV is larger than 25 MB. Split it into a smaller import."; el.csvInput.value = ""; return; }
-    try {
-      const text = await file.text();
-      if (!parseCsv(text).rows.length) { el.dataKindNotice.textContent = "This CSV has no data rows. Choose a file with place codes and statistics."; return; }
-      if (!await confirmDataReplacement()) return;
-      parseImportedCsv(text, { projectName: file.name.replace(/\.csv$/i, ""), sourceNote: "Statistics from your imported CSV. Boundaries: PSA / NAMRIA, 2023 snapshot; incomplete coverage." });
-      render();
-    } catch (error) { el.dataKindNotice.textContent = error.message || "Could not read this CSV. Choose a readable CSV file and try again."; }
+    try { await importDataFile(file); }
     finally { el.csvInput.value = ""; }
   });
 
@@ -177,6 +172,7 @@ function bindEvents() {
 
   el.valueColumnSelect.addEventListener("change", () => {
     state.valueColumn = el.valueColumnSelect.value;
+    if (state.comparison) state.comparison.enabled = false;
     render();
   });
 
@@ -213,17 +209,23 @@ function bindEvents() {
     const feature = state.selectedCode ? featureByCode(state.selectedCode) : getVisibleFeatures()[0];
     if (!feature) return;
     const value = el.selectedPlaceValue.value.trim();
-    if (value && !Number.isFinite(parseValue(value))) { el.editStatus.textContent = "Enter a number, or leave the statistic blank."; return; }
-    state.placeOverrides[feature.code] = { label: el.selectedPlaceLabel.value.trim(), value };
+    const comparing = Boolean(state.comparison?.enabled);
+    if (!comparing && value && !Number.isFinite(parseValue(value))) { el.editStatus.textContent = "Enter a number, or leave the statistic blank."; return; }
+    state.placeOverrides[feature.code] = comparing
+      ? { ...state.placeOverrides[feature.code], label: el.selectedPlaceLabel.value.trim() }
+      : { label: el.selectedPlaceLabel.value.trim(), value };
     workspaceUi.drafts.delete(feature.code);
     if (state.labelMode === "none") state.labelMode = "both";
     state.selectedCode = feature.code;
     render();
-    el.editStatus.textContent = "Changes applied. Save your project to keep them.";
+    el.editStatus.textContent = comparing ? "Custom label applied. Edit baseline and current values in the Data table." : "Changes applied. Save your project to keep them.";
   });
   el.resetPlaceButton.addEventListener("click", () => {
     const feature = state.selectedCode ? featureByCode(state.selectedCode) : getVisibleFeatures()[0];
-    if (feature) delete state.placeOverrides[feature.code];
+    if (feature && state.comparison?.enabled) {
+      if (state.placeOverrides[feature.code]) delete state.placeOverrides[feature.code].label;
+      if (!Object.keys(state.placeOverrides[feature.code] || {}).length) delete state.placeOverrides[feature.code];
+    } else if (feature) delete state.placeOverrides[feature.code];
     if (feature) workspaceUi.drafts.delete(feature.code);
     render();
     el.editStatus.textContent = joinHasCsvValue(feature?.code) ? "Using the imported CSV again." : "Place edit cleared.";
@@ -330,6 +332,8 @@ function parseImportedCsv(text, overrides = {}) {
   state.placeOverrides = {};
   state.selectedCode = null;
   resetWorkspaceEdits();
+  state.comparison = { enabled: false, baselineColumn: "", currentColumn: "", method: "absolute", baselinePeriod: "", currentPeriod: "" };
+  state.importProvenance = null;
   if (el.areaFilterInput) el.areaFilterInput.value = "";
 }
 
@@ -339,14 +343,21 @@ function render() {
     state.level = scope.preferredLevel;
   }
   maybeLoadGeneratedBarangaysForScope();
-  const features = getVisibleFeatures(), join = buildJoin();
-  syncControls(join, features);
-  renderMap(features, join);
-  renderSelection(join, features);
+  const scopedFeatures = getVisibleFeatures(), join = buildJoin();
+  const features = typeof filterVisibleMapFeatures === "function" ? filterVisibleMapFeatures(scopedFeatures) : scopedFeatures;
+  syncControls(join, scopedFeatures);
+  renderMap(features, join, scopedFeatures);
+  renderSelection(join, scopedFeatures);
   renderMatchSummary(join);
   renderReviewTable(join);
   renderHeader(features);
-  renderWorkspace(join, features);
+  renderWorkspace(join, scopedFeatures);
+  if (features !== scopedFeatures) {
+    const total = new Set(scopedFeatures.map((feature) => feature.code)).size;
+    const visible = new Set(features.map((feature) => feature.code)).size;
+    el.mapStatus.textContent = `${visible} of ${total} places visible · ${total - visible} excluded. ${el.mapStatus.textContent}`;
+  }
+  if (typeof renderDataWorkspace === "function") renderDataWorkspace(join);
 }
 
 function syncControls(join = buildJoin(), visibleFeatures = getVisibleFeatures()) {
@@ -362,7 +373,7 @@ function syncControls(join = buildJoin(), visibleFeatures = getVisibleFeatures()
 
   syncColumnSelect(el.keyColumnSelect, state.keyColumn);
   syncColumnSelect(el.valueColumnSelect, state.valueColumn);
-  el.labelColumnSelect.innerHTML = `<option value="">No CSV label</option>` + state.columns.map((column) => `<option value="${escapeAttr(column)}">${escapeHtml(column)}</option>`).join("");
+  el.labelColumnSelect.innerHTML = `<option value="">No imported annotation</option>` + state.columns.map((column) => `<option value="${escapeAttr(column)}">${escapeHtml(column)}</option>`).join("");
   el.labelColumnSelect.value = state.labelColumn;
   el.labelModeSelect.value = state.labelMode;
   el.labelSizeInput.value = state.labelSize;
@@ -451,7 +462,7 @@ function syncColumnSelect(select, selected) {
 function contrastWarning() {
   if (state.transparent) return "";
   if (contrastRatio(state.missingColor, state.backgroundColor) < 1.2) {
-    return "Missing-data color is very close to the background.";
+    return `${state.mapMode === "categories" ? "Unassigned-place" : "Missing-data"} color is very close to the background.`;
   }
   if (contrastRatio(state.borderColor, state.backgroundColor) < 1.2) {
     return "Boundary strokes may be hard to see against the background.";
@@ -490,7 +501,8 @@ function boundaryMetadataText() {
   return parts.join("");
 }
 
-function renderMap(visibleFeatures, join) {
+function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
+  if (typeof cancelMapSelectionGesture === "function") cancelMapSelectionGesture();
   const focusedLayoutItem = document.activeElement?.closest?.("[data-layout-item]")?.getAttribute("data-layout-item");
   cancelMapGesture?.();
   hideTooltip();
@@ -500,13 +512,14 @@ function renderMap(visibleFeatures, join) {
   renderedFeatures = visibleFeatures;
   renderedValues = join.valueByCode;
   renderedJoin = join;
-  const scale = buildScale(visibleFeatures, join.valueByCode);
+  const scale = buildScale(scopedFeatures, join.valueByCode);
   renderedScale = scale;
   if (visibleFeatures.length > 3000) {
     if (changedFeatures || !mapSpatialIndex) mapSpatialIndex = createMapSpatialIndex(visibleFeatures, cachedFeatureGeometry);
   } else mapSpatialIndex = null;
   batchedViewport = null;
-  const bounds = boundsFromFeatures(visibleFeatures);
+  const isolated = Array.isArray(state.isolatedCodes) && state.isolationLevel === state.level;
+  const bounds = boundsFromFeatures(isolated && visibleFeatures.length ? visibleFeatures : scopedFeatures);
   const padding = Math.max(0.001, Math.min(bounds.width, bounds.height) * 0.08);
   const titlePad = state.showLayoutText ? Math.max(bounds.width * 0.09, bounds.height * 0.12) : 0;
   const notePad = state.showLayoutText ? Math.max(bounds.width * 0.05, bounds.height * 0.08) : 0;
@@ -519,7 +532,7 @@ function renderMap(visibleFeatures, join) {
   const rect = el.mapSvg.getBoundingClientRect();
   const canvasSize = { width: rect.width, height: rect.height };
   const fittedViewBox = rect.width > 0 && rect.height > 0 ? fitExportViewBox(contentViewBox, rect.width, rect.height) : contentViewBox;
-  const key = `${state.boundarySource}:${state.scopeId}:${state.level}:${visibleFeatures.length}`;
+  const key = `${state.boundarySource}:${state.scopeId}:${state.level}:${scopedFeatures.length}:${isolated ? state.isolatedCodes.join(",") : ""}`;
   if (mapViewKey !== key) clearViewportBoundaryDetail(false);
   if (!mapViewBox || mapViewKey !== key) mapViewBox = fittedViewBox;
   else if (mapCanvasSize && rect.width > 0 && rect.height > 0 && (rect.width !== mapCanvasSize.width || rect.height !== mapCanvasSize.height)) {
@@ -565,7 +578,7 @@ function renderMap(visibleFeatures, join) {
       fill: "#667066",
       "font-size": 18
     });
-    text.textContent = "No features in this scope";
+    text.textContent = scopedFeatures.length ? "All places are hidden. Use Show all places to restore the map." : "No features in this scope";
     el.mapSvg.appendChild(text);
     return;
   }
@@ -574,6 +587,7 @@ function renderMap(visibleFeatures, join) {
   const clip = createSvgElement("clipPath", { id: "map-viewport-clip", clipPathUnits: "userSpaceOnUse" });
   clip.appendChild(createSvgElement("rect", { class: "map-viewport-clip", x: viewBox[0], y: viewBox[1], width: viewBox[2], height: viewBox[3] }));
   definitions.appendChild(clip);
+  if (typeof renderCategoryPatterns === "function") renderCategoryPatterns(definitions, viewBox);
   el.mapSvg.appendChild(definitions);
   const geography = createSvgElement("g", { class: "map-geography", "clip-path": "url(#map-viewport-clip)" });
   el.mapSvg.appendChild(geography);
@@ -594,7 +608,7 @@ function renderMap(visibleFeatures, join) {
       "data-record": record,
       tabindex: visibleFeatures.length > 3000 ? -1 : 0,
       role: "button",
-      "aria-label": `${feature.name}, ${placeTypeLabel(feature)}, ${/^\d{10}$/.test(feature.code) && feature.matchStatus !== "unmatched" ? "PSGC code" : "Source identifier"} ${feature.code}. Press Enter for details and editing.`
+      "aria-label": `${feature.name}, ${placeTypeLabel(feature)}, ${/^\d{10}$/.test(feature.code) && feature.matchStatus !== "unmatched" ? "PSGC code" : "Source identifier"} ${feature.code}. ${state.mapMode === "categories" ? `Category: ${categoryForPlace(feature.code)?.name || "Unassigned"}. ` : ""}Press Enter ${workspaceUi.categoryPaint ? "to paint with the active category" : "for details and editing"}.`
     });
 
     const path = createSvgElement("path", {
@@ -611,6 +625,7 @@ function renderMap(visibleFeatures, join) {
     fragment.appendChild(group);
   });
   geography.appendChild(fragment);
+  if (!mapSpatialIndex && typeof appendMapEditingSelection === "function") appendMapEditingSelection(geography, visibleFeatures);
   renderPlaceLabels(visibleFeatures, join, viewBox, geography);
   const layout = createSvgElement("g", { class: "map-layout" });
   el.mapSvg.appendChild(layout);
@@ -654,6 +669,7 @@ function renderBatchedGeography(geography = el.mapSvg.querySelector(".map-geogra
     group.appendChild(createSvgElement("path", { d: mapGeometryPath(feature), fill: getFeatureFill(feature, renderedValues.get(feature.code), renderedScale), "fill-rule": "evenodd", stroke: state.highlightColor, "stroke-width": state.borderWidth + 1.4, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
     geography.appendChild(group);
   }
+  if (typeof appendMapEditingSelection === "function") appendMapEditingSelection(geography, renderedFeatures);
 }
 
 function mapFeatureFromEvent(event) {
@@ -672,6 +688,7 @@ function customLabelForFeature(feature, join) {
 }
 
 function renderPlaceLabels(features, join, viewBox, target = el.mapSvg) {
+  if (state.labelMode === "callout" && typeof renderCalloutLabels === "function") { renderCalloutLabels(features, join, viewBox, target); return; }
   if (state.labelMode === "none") { el.labelStatus.textContent = "Choose a label display, then zoom in for small places."; return; }
   const fontSize = viewBox[2] * state.labelSize / 900;
   const candidates = features.filter((feature) => {
@@ -688,7 +705,8 @@ function renderPlaceLabels(features, join, viewBox, target = el.mapSvg) {
     if (!Object.hasOwn(cache, "labelPoint")) cache.labelPoint = labelPointForFeature(feature);
     if (!cache.labelPoint) continue;
     const options = { point: cache.labelPoint, fontSize, showName: ["name", "both"].includes(state.labelMode),
-      showValue: ["value", "both"].includes(state.labelMode), customLabel: customLabelForFeature(feature, join) };
+      showValue: ["value", "both"].includes(state.labelMode), customLabel: customLabelForFeature(feature, join),
+      valueLabel: state.mapMode === "categories" ? categoryForPlace(feature.code)?.name || "Unassigned" : undefined };
     const value = join.valueByCode.get(feature.code), lines = formatFeatureLabel(feature, value, options);
     if (!lines.length) continue;
     const width = Math.max(...lines.map((line) => line.length)) * fontSize * 0.58, height = lines.length * fontSize * 1.25;
@@ -706,21 +724,30 @@ function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
   const entries = legendEntries(scale, features, join);
   if (!entries.length) return;
   const unit = layoutUnitsPerPixel(viewBox), size = 12 * unit * state.legendScale, padding = size * 0.8;
-  const maxWidth = Math.min(viewBox[2] * 0.85, 260 * unit), maxChars = Math.max(8, Math.floor((maxWidth - padding * 2 - size * 2.8) / (size * 0.58)));
-  const heading = state.legendTitle.trim() || statisticHeading();
-  const titleLines = wrapLayoutText(heading, maxChars + 3);
+  const columns = Math.max(1, Math.min(Number(state.legendColumns) || 1, entries.length, Math.floor(viewBox[2] * 0.85 / (110 * unit)) || 1));
+  const maxColumnWidth = Math.min(260 * unit, viewBox[2] * 0.85 / columns), maxChars = Math.max(3, Math.floor((maxColumnWidth - padding * 2 - size * 2.8) / (size * 0.58)));
+  const heading = state.legendTitle.trim() || (state.mapMode === "categories" ? "Categories" : statisticHeading());
+  const titleLines = wrapLayoutText(heading, Math.max(3, Math.floor((maxColumnWidth * columns - padding * 2) / (size * 0.62))));
   const rows = entries.map((entry) => ({ ...entry, lines: wrapLayoutText(entry.label, maxChars) }));
-  const width = Math.min(maxWidth, Math.max(...titleLines.map((line) => line.length * size * 0.62 + padding * 2), ...rows.flatMap((row) => row.lines.map((line) => line.length * size * 0.58 + padding * 2 + size * 2.8))));
-  const height = padding * 2 + titleLines.length * size * 1.25 + size * 0.5 + rows.reduce((sum, row) => sum + Math.max(1.5, row.lines.length * 1.2 + 0.3) * size, 0);
+  const columnWidth = Math.min(maxColumnWidth, Math.max(
+    ...rows.flatMap((row) => row.lines.map((line) => padding * 2 + size * 2.8 + line.length * size * 0.58)),
+    ...titleLines.map((line) => (padding * 2 + line.length * size * 0.62) / columns)
+  ));
+  const rowsPerColumn = Math.ceil(rows.length / columns), rowHeight = (row) => Math.max(1.5, row.lines.length * 1.2 + 0.3) * size;
+  const width = columnWidth * columns;
+  const height = padding * 2 + titleLines.length * size * 1.25 + size * 0.5 + Math.max(...Array.from({ length: columns }, (_, index) => rows.slice(index * rowsPerColumn, (index + 1) * rowsPerColumn).reduce((sum, row) => sum + rowHeight(row), 0)));
   const legend = createSvgElement("g", { class: "map-export-legend", "font-family": "Segoe UI, Arial, sans-serif", "font-size": size, fill: state.legendTextColor });
   legend.appendChild(createSvgElement("rect", { x: 0, y: 0, width, height, rx: size * 0.4, fill: state.legendBackgroundColor, "fill-opacity": state.legendBackgroundOpacity }));
   let top = padding;
   titleLines.forEach((line) => { const text = createSvgElement("text", { x: padding, y: top + size, "font-weight": 700 }); text.textContent = line; legend.appendChild(text); top += size * 1.25; });
   top += size * 0.5;
-  rows.forEach((row) => {
-    legend.appendChild(createSvgElement("rect", { x: padding, y: top, width: size * 2, height: size * 1.2, fill: row.color }));
-    row.lines.forEach((line, index) => { const text = createSvgElement("text", { x: padding + size * 2.8, y: top + size * (1 + index * 1.2) }); text.textContent = line; legend.appendChild(text); });
-    top += Math.max(1.5, row.lines.length * 1.2 + 0.3) * size;
+  const rowTop = top;
+  rows.forEach((row, rowIndex) => {
+    const column = Math.floor(rowIndex / rowsPerColumn), left = padding + column * columnWidth;
+    if (rowIndex % rowsPerColumn === 0) top = rowTop;
+    legend.appendChild(createSvgElement("rect", { x: left, y: top, width: size * 2, height: size * 1.2, fill: row.color }));
+    row.lines.forEach((line, index) => { const text = createSvgElement("text", { x: left + size * 2.8, y: top + size * (1 + index * 1.2) }); text.textContent = line; legend.appendChild(text); });
+    top += rowHeight(row);
   });
   const canvasWidth = el.mapSvg.getBoundingClientRect().width;
   const textBottom = [...target.querySelectorAll('[data-layout-item="title"], [data-layout-item="subtitle"]')].reduce((bottom, node) => {
@@ -731,8 +758,14 @@ function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
 }
 
 function legendEntries(scale, features, join) {
+  if (state.mapMode === "categories") {
+    const used = new Set(features.map((feature) => categoryForPlace(feature.code)?.id));
+    const entries = state.categoryGroups.filter((group) => used.has(group.id)).map((group) => ({ color: typeof categoryPatternFill === "function" ? categoryPatternFill(group) : group.color, label: group.name, index: -1 }));
+    if (state.legendShowMissing && used.has(undefined)) entries.push({ color: state.missingColor, label: "Unassigned", index: -1 });
+    return entries;
+  }
   const values = [...new Set(features.map((feature) => feature.code))].map((code) => join.valueByCode.get(code)).filter(Number.isFinite);
-  const min = values.length ? Math.min(...values) : 0, max = values.length ? Math.max(...values) : 0;
+  const min = scale.domain?.[0] ?? (values.length ? Math.min(...values) : 0), max = scale.domain?.[1] ?? (values.length ? Math.max(...values) : 0);
   const entries = values.length ? scale.colors.map((color, index) => {
     const automatic = state.classification === "highlight" ? "With statistic" : scale.labels?.length === scale.colors.length + 1
       ? `${scale.labels[index]} – ${scale.labels[index + 1]}` : formatNumber(min + (max - min) * index / Math.max(1, scale.colors.length - 1));
@@ -795,6 +828,8 @@ function selectLayoutItem(id) {
 }
 
 function setLayoutEditMode(enabled) {
+  if (enabled && typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect") setMapEditingTool("inspect");
+  if (enabled && workspaceUi.categoryPaint) setCategoryPaint(false);
   cancelMapGesture?.();
   layoutEditor.enabled = Boolean(enabled);
   hideTooltip();
@@ -860,6 +895,7 @@ function renderNavigationLayout(focusedItem = document.activeElement?.closest?.(
   mapLayoutViewBox = [...mapViewBox];
   if (state.showLayoutText) renderLayoutText(mapViewBox, layout);
   renderMapLegend(renderedScale || buildScale(renderedFeatures, renderedValues), renderedFeatures, renderedJoin, mapViewBox, layout);
+  if (typeof renderMapInset === "function") renderMapInset(mapViewBox, layout, renderedJoin);
   el.mapSvg.classList.toggle("is-arranging", layoutEditor.enabled);
   if (layoutEditor.enabled && focusedItem) el.mapSvg.querySelector(`[data-layout-item="${focusedItem}"]`)?.focus?.();
 }
@@ -949,6 +985,7 @@ function bindMapNavigation() {
   cancelMapGesture = () => { if (pinch) cancelPinch(); else if (drag) finishDrag({ pointerId: drag.id, type: "pointercancel" }); };
   const select = (event) => {
     if (event.type === "click" && moved) { moved = false; return; }
+    if (typeof consumeMapEditingClick === "function" && consumeMapEditingClick(event)) return;
     if (layoutEditor.enabled) {
       const item = event.target.closest?.("[data-layout-item]");
       if (item) selectLayoutItem(item.getAttribute("data-layout-item"));
@@ -956,6 +993,14 @@ function bindMapNavigation() {
     }
     const feature = mapFeatureFromEvent(event);
     if (!feature) return;
+    if (typeof applyMapEditingTool === "function" && applyMapEditingTool(feature, event)) return;
+    if (state.mapMode === "categories" && workspaceUi.categoryPaint) {
+      if (!assignPlaceCategory(feature.code, workspaceUi.activeCategoryId)) return;
+      const keyboard = event.type === "keydown";
+      render();
+      if (keyboard) el.mapSvg.querySelector(`[data-code="${feature.code}"]`)?.focus();
+      return;
+    }
     state.selectedCode = feature.code === state.selectedCode && workspaceUi.editorOpen ? null : feature.code;
     workspaceUi.observedSelection = null;
     render();
@@ -1066,7 +1111,8 @@ function renderLayoutText(viewBox, target = el.mapSvg) {
   const unit = layoutUnitsPerPixel(viewBox), width = viewBox[2], height = viewBox[3];
   const narrow = el.mapSvg.getBoundingClientRect().width < 600;
   let nextY = 0.025;
-  const source = [state.sourceNote, [state.metricPeriod, state.metricSource].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+  const metric = activeMetricDetails();
+  const source = [state.sourceNote, [metric.period, metric.source].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
   for (const [id, content, baseSize, weight] of [["title", state.layoutTitle, 20, 800], ["subtitle", state.layoutSubtitle, 12, 400], ["source", source, 9, 400]]) {
     if (!content.trim()) continue;
     const size = baseSize * unit * state.layoutTextScale;
@@ -1097,6 +1143,11 @@ function renderSelection(join, visibleFeatures) {
 
   const value = join.valueByCode.get(feature.code);
   for (const id of ["selectedPlaceLabel", "selectedPlaceValue", "applyPlaceButton", "resetPlaceButton"]) el[id].disabled = false;
+  el.selectedPlaceValue.disabled = Boolean(state.comparison?.enabled);
+  el.selectedPlaceValue.title = state.comparison?.enabled ? "Calculated comparison. Edit baseline/current cells in the Data table." : "";
+  if (el.placeValueSource) el.placeValueSource.textContent = state.comparison?.enabled
+    ? "Comparison is calculated from the imported columns. Edit those cells in the Data table; manual values are kept for normal statistics mode."
+    : "Applied edits take priority over imported data. A blank statistic clears the value; missing is not zero.";
   el.drilldownButton.hidden = feature.level === "barangay" || !getScopes().some((scope) => scope.type === feature.level && scope.code === feature.code);
   el.drilldownButton.textContent = ({ region: "View provinces and independent cities", province: "View cities and municipalities", city: "View barangays" })[feature.level] || "View child map";
   const draft = workspaceUi.drafts.get(feature.code);
@@ -1107,6 +1158,11 @@ function renderSelection(join, visibleFeatures) {
   el.selectedPlaceValue.value = draft ? draft.value : Number.isFinite(value) ? String(value) : "";
   el.resetPlaceButton.textContent = join.importedRowByCode.has(feature.code) ? "Use CSV value again" : "Clear place edit";
   el.resetPlaceButton.disabled = !Object.hasOwn(state.placeOverrides, feature.code) && !draft;
+  if (state.comparison?.enabled) {
+    el.resetPlaceButton.textContent = "Clear custom label";
+    el.resetPlaceButton.disabled = !Object.hasOwn(state.placeOverrides[feature.code] || {}, "label") && !draft;
+    if (!draft) el.editStatus.textContent = "Comparison is calculated from the baseline and current columns. Edit those cells in the Data table.";
+  }
   el.selectionDetails.innerHTML = `
     ${placeDetailsMarkup(feature, value, join)}
     ${visibleFeatures.filter((item) => item.code === feature.code).length > 1 ? '<p class="note">The source assigns this code to several geometry records. A statistic applies to all of them; review the coverage report before publication.</p>' : ""}
@@ -1115,7 +1171,7 @@ function renderSelection(join, visibleFeatures) {
 
 function renderMatchSummary(join) {
   el.matchSummary.innerHTML = [
-    ["CSV rows", state.importedRows.length],
+    ["Imported rows", state.importedRows.length],
     ["Places with values", join.valueByCode.size],
     ["Rows needing attention", new Set(join.issueRows.map((issue) => issue.rowNumber)).size],
     ["Manual place edits", join.manualCount]

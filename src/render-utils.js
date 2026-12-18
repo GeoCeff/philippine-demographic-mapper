@@ -108,7 +108,10 @@ function formatFeatureLabel(feature, value, options = {}) {
   const name = String(feature.name || "").trim();
   const customLabel = String(options.customLabel ?? "").trim();
   if (options.showName !== false && name) lines.push(name);
-  if (options.showValue !== false && Number.isFinite(value)) lines.push(formatNumber(value));
+  if (options.showValue !== false) {
+    if (typeof options.valueLabel === "string") lines.push(options.valueLabel);
+    else if (Number.isFinite(value)) lines.push(formatNumber(value));
+  }
   if (customLabel) lines.push(customLabel);
   return lines;
 }
@@ -154,21 +157,30 @@ function createSvgElement(tag, attrs) {
   return element;
 }
 
+function activeMetricDetails() {
+  const comparison = state.comparison?.enabled ? state.comparison : null;
+  return { statistic: comparison && typeof comparisonHeading === "function" ? comparisonHeading(comparison) : state.statisticLabel,
+    unit: comparison?.method === "percent" ? "%" : state.metricUnit,
+    period: comparison ? `${comparison.baselinePeriod || comparison.baselineColumn} → ${comparison.currentPeriod || comparison.currentColumn}` : state.metricPeriod,
+    source: state.metricSource, comparison };
+}
+
 function statisticHeading() {
-  const name = state.statisticLabel.trim();
-  return `${!name || name.toLowerCase() === "value" ? "Statistic" : name}${state.metricUnit ? ` (${state.metricUnit})` : ""}`;
+  const metric = activeMetricDetails(), name = metric.statistic.trim();
+  return `${!name || name.toLowerCase() === "value" ? "Statistic" : name}${metric.unit ? ` (${metric.unit})` : ""}`;
 }
 
 function placeDetailsMarkup(feature, value, join) {
   const hasPsgc = /^\d{10}$/.test(feature.code) && feature.matchStatus !== "unmatched";
   const parents = placeParents(feature);
-  const manual = Object.hasOwn(state.placeOverrides[feature.code] || {}, "value");
+  const comparing = Boolean(state.comparison?.enabled);
+  const manual = !comparing && Object.hasOwn(state.placeOverrides[feature.code] || {}, "value");
   const row = join?.importedRowByCode?.get(feature.code);
   const rawValue = String(row?.[state.valueColumn] ?? "").trim();
   const statistic = statisticHeading();
   const hasValue = Number.isFinite(value);
-  const source = manual ? "Manual entry" : row ? `CSV column: ${state.valueColumn}` : hasValue ? "Mapped statistic" : "No statistic has been added. Missing does not mean zero.";
-  const reason = hasValue ? "" : manual
+  const source = comparing && typeof comparisonDescription === "function" ? comparisonDescription(row) : manual ? "Manual entry" : row ? `Imported column: ${state.valueColumn}` : hasValue ? "Mapped statistic" : "No statistic has been added. Missing does not mean zero.";
+  const reason = hasValue ? "" : comparing ? (typeof getImportedValueIssue === "function" ? getImportedValueIssue(row) : "Baseline or current value is unavailable.") : manual
     ? String(state.placeOverrides[feature.code].value).trim() ? "The manual statistic is not a valid number." : "Cleared manually. Any CSV value is overridden."
     : row ? rawValue ? `The CSV entry “${rawValue}” is not a valid number.` : "The statistic cell in the CSV is blank."
       : "";
@@ -182,6 +194,7 @@ function placeDetailsMarkup(feature, value, join) {
     </dl>
     <p class="place-code-help">${hasPsgc ? "Philippine Standard Geographic Code. Used to match CSV rows to this place." : "Unmatched boundary record. This identifier is not an official PSGC code."}</p>
     ${feature.matchStatus === "fuzzy" ? '<p class="note">The source matched this boundary by a similar name. Review the boundary details before publishing.</p>' : ""}
+    ${state.mapMode === "categories" ? `<dl class="place-facts"><div><dt>Category</dt><dd><strong>${escapeHtml(categoryForPlace(feature.code)?.name || "Unassigned")}</strong></dd></div></dl>` : ""}
     <dl class="place-facts place-statistic"><div><dt>${escapeHtml(statistic)}</dt><dd><strong>${hasValue ? formatNumber(value) : "No statistic available"}</strong></dd></div></dl>
     <p class="place-data-source">${escapeHtml(source)}</p>
     ${reason ? `<p class="place-value-help">${escapeHtml(reason)}</p>` : ""}
@@ -194,7 +207,8 @@ let tooltipContent = null;
 function showTooltip(event, feature, value, join) {
   const stage = el.mapStage.getBoundingClientRect(), canvas = el.mapSvg.getBoundingClientRect();
   if (el.mapTooltip.hidden || tooltipContent?.feature !== feature || tooltipContent.join !== join || !Object.is(tooltipContent.value, value)) {
-    el.mapTooltip.innerHTML = `${placeDetailsMarkup(feature, value, join)}<p class="place-tooltip-hint">Click or tap to edit the statistic and custom label.</p>`;
+    const hint = workspaceUi.categoryPaint ? `Click or tap to assign ${state.categoryGroups.find((group) => group.id === workspaceUi.activeCategoryId)?.name || "the active category"}. Drag to pan.` : state.mapMode === "categories" ? "Click or tap to inspect or change the category, statistic and custom label." : "Click or tap to edit the statistic and custom label.";
+    el.mapTooltip.innerHTML = `${placeDetailsMarkup(feature, value, join)}<p class="place-tooltip-hint">${escapeHtml(hint)}</p>`;
     tooltipContent = { feature, value, join };
   }
   el.mapTooltip.hidden = false;

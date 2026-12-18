@@ -169,3 +169,35 @@ vm.runInContext(`
 `, context);
 
 console.log("Smoke checked classification colors, thresholds, legends, and project bin limits");
+
+vm.runInContext(`
+  const oldMap = validateProjectState({ scopeId: "PH", level: "province" });
+  assert.equal(oldMap.mapMode, "statistics", "old projects default to Statistics");
+  state.mapMode = "categories";
+  state.categoryGroups = [{ id: "group-1", name: "Priority", color: "#123456" }, { id: "group-2", name: "Unused", color: "#654321" }];
+  state.placeCategories = { "0702200000": "group-1" };
+  const categoryFeatures = [{ code: "0702200000", name: "Cebu" }, { code: "0702300000", name: "Other" }];
+  const categoryJoin = { valueByCode: new Map([["0702300000", 100]]) };
+  assert.equal(getFeatureFill(categoryFeatures[0], NaN, {}), "#123456", "category colors do not require statistics");
+  assert.equal(getFeatureFill(categoryFeatures[1], 100, {}), state.missingColor, "a numeric statistic is not a category assignment");
+  assert.deepEqual(legendEntries({}, categoryFeatures, categoryJoin).map((entry) => entry.label), ["Priority", "Unassigned"]);
+  assert.deepEqual(formatFeatureLabel(categoryFeatures[0], 999, { valueLabel: "Priority" }), ["Cebu", "Priority"], "category labels never display fake numeric encodings");
+  state.categoryGroups[0].name = "Updated"; state.categoryGroups[0].color = "#abcdef";
+  assert.equal(getFeatureFill(categoryFeatures[0], 5, {}), "#abcdef", "recoloring changes every group member");
+  assert.equal(legendEntries({}, categoryFeatures, categoryJoin)[0].label, "Updated");
+  const categoryProject = validateProjectState({ ...oldMap, mapMode: "categories", categoryGroups: state.categoryGroups,
+    placeCategories: { "0702200000": "group-1", "0702300000": "group-9", bad: "group-1" } });
+  assert.deepEqual(categoryProject.placeCategories, { "0702200000": "group-1" });
+  assert.equal(categoryProject.mapMode, "categories");
+  assert.equal(categoryProject.categoryGroups[0].name, "Updated");
+  const hostileGroups = validateProjectState({ ...oldMap, mapMode: "categories", categoryGroups: [
+    null, { id: "__proto__", name: "Bad", color: "#123456" }, { id: "group-1", name: "Valid", color: "#ABCDEF" },
+    { id: "group-1", name: "Duplicate", color: "#111111" }, { id: "group-2", name: " ", color: "#123456" },
+    { id: "group-3", name: "Bad color", color: "url(https://example.com)" }
+  ] });
+  assert.deepEqual(hostileGroups.categoryGroups, [{ id: "group-1", name: "Valid", color: "#abcdef" }]);
+  assert.equal(validateProjectState({ ...oldMap, categoryGroups: Array.from({ length: 40 }, (_, index) => ({ id: "group-" + (index + 1), name: "Group", color: "#123456" })) }).categoryGroups.length, 32);
+  state.mapMode = "statistics";
+  assert.equal(getFeatureFill(categoryFeatures[0], 42, { colorForValue: () => "#fedcba" }), "#fedcba", "Statistics mode ignores category assignments");
+`, context);
+console.log("Category regression passed: truthful fills/legend/labels, shared group styling, legacy and hostile project validation");

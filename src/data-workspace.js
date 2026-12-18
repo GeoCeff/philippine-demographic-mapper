@@ -1,0 +1,248 @@
+"use strict";
+
+const dataWorkspace = { pending: null, file: null, choices: new Map(), reviewPage: 0, tablePage: 0, tableQuery: "", tableFilter: "all", message: "", loading: false, request: 0, cancelRead: null };
+
+function normalizePlaceName(value) { return String(value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en"); }
+
+function reviewTabularImport(parsed, settings, features, scope, choices = new Map()) {
+  const byCode = new Map(features.map((feature) => [feature.code, feature])), byName = new Map();
+  for (const feature of byCode.values()) {
+    const name = normalizePlaceName(feature.name);
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push(feature);
+  }
+  const records = parsed.rows.map((row, index) => {
+    const key = row[settings.keyColumn], parent = normalizePlaceName(row[settings.parentColumn]);
+    let candidates = settings.matchMode === "name" ? (byName.get(normalizePlaceName(key)) || []) : [byCode.get(String(key ?? "").trim())].filter(Boolean);
+    if (settings.matchMode === "name" && parent) candidates = candidates.filter((feature) => [feature.regionName, feature.provinceName, feature.cityName, feature.regionCode, feature.provinceCode, feature.cityCode].some((value) => normalizePlaceName(value) === parent));
+    candidates = candidates.filter((feature) => featureInScope(feature, scope));
+    const chosen = choices.has(index) ? candidates.find((feature) => feature.code === choices.get(index)) : candidates.length === 1 ? candidates[0] : null;
+    return { index, row, candidates, feature: chosen, code: chosen?.code || "", reason: choices.get(index) === "" ? "Excluded by you" : chosen ? "Matched" : candidates.length > 1 ? "Ambiguous name — choose a place or exclude" : "No exact place in this area and map level" };
+  });
+  const groups = new Map();
+  for (const record of records) if (record.code) { if (!groups.has(record.code)) groups.set(record.code, []); groups.get(record.code).push(record); }
+  for (const group of groups.values()) if (group.length > 1) {
+    const keep = settings.duplicates === "first" ? group[0] : settings.duplicates === "last" ? group.at(-1) : null;
+    for (const record of group) { record.duplicate = true; record.reason = record === keep ? "Duplicate — selected row kept" : "Duplicate — excluded"; if (record !== keep) record.code = ""; }
+  }
+  if (settings.mode === "numeric" && settings.valueColumn) for (const record of records) {
+    if (!record.code) continue;
+    const text = String(record.row[settings.valueColumn] ?? "").trim();
+    if (text && !Number.isFinite(parseValue(text))) {
+      record.invalidValue = true; record.code = ""; record.reason = `Excluded: non-numeric statistic in “${settings.valueColumn}”. Choose another column or import categories.`;
+    } else if (!text) record.reason += " — blank statistic remains missing (not zero)";
+  }
+  return { records, accepted: records.filter((record) => record.code), skipped: records.filter((record) => !record.code), duplicateCount: records.filter((record) => record.duplicate).length,
+    invalidValueCount: records.filter((record) => record.invalidValue).length, ambiguousCount: records.filter((record) => record.candidates.length > 1 && !record.feature && choices.get(record.index) !== "").length };
+}
+
+function getComparisonValueDetails(row, comparison = state.comparison) {
+  const baseline = parseValue(row?.[comparison?.baselineColumn]), current = parseValue(row?.[comparison?.currentColumn]);
+  let reason = "";
+  if (!Number.isFinite(baseline) || !Number.isFinite(current)) reason = "Baseline or current value is missing or non-numeric; no change is calculated.";
+  else if (comparison.method === "percent" && baseline === 0) reason = "Percentage change is undefined for a zero baseline; this place is shown as missing.";
+  else if (comparison.method === "percent" && baseline < 0) reason = "Percentage change requires a positive baseline; use absolute change for negative baselines.";
+  const value = reason ? NaN : comparison.method === "percent" ? (current - baseline) / baseline * 100 : current - baseline;
+  return { baseline, current, value: Number.isFinite(value) ? value : NaN, reason: reason || (Number.isFinite(value) ? "" : "The change is outside the supported numeric range.") };
+}
+
+function getImportedRowValue(row) { return state.comparison?.enabled ? getComparisonValueDetails(row).value : parseValue(row[state.valueColumn]); }
+function getImportedValueIssue(row) { return state.comparison?.enabled ? getComparisonValueDetails(row).reason : ""; }
+function comparisonHeading(comparison = state.comparison) { return `${comparison?.method === "percent" ? "Percentage" : "Absolute"} change: ${comparison?.baselinePeriod || comparison?.baselineColumn || "baseline"} → ${comparison?.currentPeriod || comparison?.currentColumn || "current"}`; }
+function comparisonDescription(row) {
+  const details = getComparisonValueDetails(row);
+  return `${comparisonHeading()}. ${state.comparison.baselineColumn}: ${Number.isFinite(details.baseline) ? formatNumber(details.baseline) : "missing"}; ${state.comparison.currentColumn}: ${Number.isFinite(details.current) ? formatNumber(details.current) : "missing"}.${details.reason ? ` ${details.reason}` : ""}`;
+}
+
+async function readTabularFile(file, sheetName = "", request = dataWorkspace.request) {
+  if (file.size > 25_000_000) throw new Error("Import files must be at most 25 MB. Split larger files first.");
+  const buffer = await file.arrayBuffer();
+  if (request !== dataWorkspace.request) throw new Error("Import cancelled.");
+  return new Promise((resolve, reject) => {
+    const worker = new Worker("src/data-import-worker.js"), timeout = setTimeout(() => { finish(); reject(new Error("Import stopped after 15 seconds. Export a smaller sheet as CSV.")); }, 15000);
+    const finish = () => { clearTimeout(timeout); worker.terminate(); if (dataWorkspace.cancelRead === cancel) dataWorkspace.cancelRead = null; };
+    const cancel = () => { finish(); reject(new Error("Import cancelled.")); }; dataWorkspace.cancelRead = cancel;
+    worker.onmessage = ({ data }) => { finish(); data.error ? reject(new Error(data.error)) : resolve(data.parsed); };
+    worker.onerror = () => { finish(); reject(new Error("The file reader could not run. Serve this app over HTTP and retry with CSV or XLSX.")); };
+    worker.postMessage({ buffer, fileName: file.name, sheetName }, [buffer]);
+  });
+}
+
+async function importDataFile(file, sheetName = "") {
+  if (!file) return;
+  const request = ++dataWorkspace.request;
+  dataWorkspace.cancelRead?.();
+  dataWorkspace.loading = true; dataWorkspace.message = "Reading file locally…"; renderDataWorkspace();
+  try {
+    const parsed = await readTabularFile(file, sheetName, request);
+    if (request !== dataWorkspace.request) return;
+    const keyColumn = chooseColumn(parsed.columns, ["psgc_code", "psgc", "code", "name", "area_name", "location"], parsed.columns[0]);
+    dataWorkspace.pending = { ...parsed, settings: { matchMode: /code|psgc/i.test(keyColumn) ? "code" : "name", keyColumn,
+      parentColumn: chooseColumn(parsed.columns, ["parent", "parent_name", "city", "municipality", "province", "region"], ""),
+      valueColumn: chooseNumericColumn(parsed.rows, parsed.columns, keyColumn) || parsed.columns.find((column) => column !== keyColumn) || "",
+      categoryColumn: chooseColumn(parsed.columns, ["category", "group", "class"], ""), mode: "numeric", duplicates: "exclude" } };
+    dataWorkspace.file = file; dataWorkspace.choices.clear(); dataWorkspace.reviewPage = 0;
+    dataWorkspace.message = "Review the place matching and skipped rows before applying. Existing map data stays in place until Apply.";
+    if (typeof setActivePanel === "function") setActivePanel("data");
+  } catch (error) { if (request === dataWorkspace.request) dataWorkspace.message = error.message; }
+  finally { if (request === dataWorkspace.request) { dataWorkspace.loading = false; renderDataWorkspace(); } }
+}
+
+function importReview() {
+  const pending = dataWorkspace.pending;
+  return pending ? reviewTabularImport(pending, pending.settings, getLevelFeatureIndex().features, getScope(), dataWorkspace.choices) : null;
+}
+
+function bindDataWorkspaceEvents() {
+  const byId = (id) => document.getElementById(id);
+  byId("pendingImportControls").addEventListener("change", (event) => {
+    const pending = dataWorkspace.pending; if (!pending) return;
+    if (event.target.id === "importSheetSelect") { importDataFile(dataWorkspace.file, event.target.value); return; }
+    if (event.target.dataset.importSetting) { pending.settings[event.target.dataset.importSetting] = event.target.value; dataWorkspace.choices.clear(); dataWorkspace.reviewPage = 0; }
+    if (event.target.dataset.resolveRow) dataWorkspace.choices.set(Number(event.target.dataset.resolveRow) - 1, event.target.value);
+    renderDataWorkspace();
+  });
+  byId("applyImportButton").addEventListener("click", applyReviewedImport);
+  byId("cancelImportButton").addEventListener("click", () => { dataWorkspace.request++; dataWorkspace.cancelRead?.(); dataWorkspace.loading = false; dataWorkspace.pending = null; dataWorkspace.file = null; dataWorkspace.message = "Import cancelled. Your map data is unchanged."; renderDataWorkspace(); });
+  byId("downloadImportReviewButton").addEventListener("click", () => {
+    const review = importReview(); if (!review) return;
+    const rows = review.records.map((item) => ({ data_row: item.index + 1, identifier: item.row[dataWorkspace.pending.settings.keyColumn], resolved_code: item.code, status: item.reason, candidates: item.candidates.map((feature) => `${feature.code}: ${feature.name}`).join("; ") }));
+    downloadBlob(new Blob([rowsToCsv(["data_row", "identifier", "resolved_code", "status", "candidates"], rows)], { type: "text/csv;charset=utf-8" }), "import-review.csv");
+  });
+  for (const [id, amount] of [["importReviewPrevious", -1], ["importReviewNext", 1]]) byId(id).addEventListener("click", () => { dataWorkspace.reviewPage += amount; renderDataWorkspace(); });
+  byId("dataTableSearch").addEventListener("input", (event) => { dataWorkspace.tableQuery = event.target.value; dataWorkspace.tablePage = 0; renderLinkedDataTable(); });
+  byId("dataTableFilter").addEventListener("change", (event) => { dataWorkspace.tableFilter = event.target.value; dataWorkspace.tablePage = 0; renderLinkedDataTable(); });
+  for (const [id, amount] of [["dataTablePrevious", -1], ["dataTableNext", 1]]) byId(id).addEventListener("click", () => { dataWorkspace.tablePage += amount; renderLinkedDataTable(); });
+  byId("linkedDataTable").addEventListener("click", (event) => {
+    const code = event.target.closest("[data-select-data-place]")?.dataset.selectDataPlace;
+    if (code) { state.selectedCode = code; render(); }
+  });
+  byId("linkedDataTable").addEventListener("change", (event) => {
+    const input = event.target, code = input.dataset.dataCode;
+    if (!code) return;
+    if (input.dataset.dataCategory) {
+      if (input.value) state.placeCategories[code] = input.value; else delete state.placeCategories[code];
+    } else if (input.dataset.dataColumn) {
+      const row = state.importedRows.findLast((entry) => normalizeCode(entry[state.keyColumn]) === code);
+      if (row) row[input.dataset.dataColumn] = input.value.slice(0, 2000);
+    } else {
+      if (input.value.trim() && !Number.isFinite(parseValue(input.value))) { dataWorkspace.message = "Enter a number, or leave the cell blank for missing data."; renderDataWorkspace(); return; }
+      state.placeOverrides[code] = { ...state.placeOverrides[code], value: input.value };
+    }
+    render();
+  });
+  byId("applyComparisonButton").addEventListener("click", applyPeriodComparison);
+  byId("clearComparisonButton").addEventListener("click", () => {
+    state.comparison = { ...state.comparison, enabled: false };
+    dataWorkspace.message = "Showing the original statistic column and its unit, period and manual values."; render();
+  });
+  const drop = byId("dataDropZone");
+  drop.addEventListener("dragover", (event) => { if ([...event.dataTransfer.types].includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } });
+  drop.addEventListener("drop", (event) => { event.preventDefault(); event.stopPropagation(); if (event.dataTransfer.files.length !== 1) { dataWorkspace.message = "Drop one CSV or XLSX file at a time."; renderDataWorkspace(); return; } importDataFile(event.dataTransfer.files[0]); });
+}
+
+async function applyReviewedImport() {
+  const pending = dataWorkspace.pending, review = importReview();
+  if (!pending || !review?.accepted.length) return;
+  if (review.skipped.length && !document.getElementById("acknowledgeSkippedInput").checked) { dataWorkspace.message = "Confirm the skipped rows, or resolve their matching, before applying."; renderDataWorkspace(); return; }
+  const categoriesOnly = pending.settings.mode === "category";
+  if (categoriesOnly && !pending.settings.categoryColumn) { dataWorkspace.message = "Choose a category column."; renderDataWorkspace(); return; }
+  const names = categoriesOnly ? [...new Set(review.accepted.map((item) => item.row[pending.settings.categoryColumn]).filter(Boolean))] : [];
+  const additions = names.filter((name) => !state.categoryGroups.some((group) => group.name === name));
+  if (names.some((name) => name.length > 160) || state.categoryGroups.length + additions.length > 32) { dataWorkspace.message = "Category names must fit 160 characters and all groups must fit the 32-category limit. Edit the data or remove unused categories first."; renderDataWorkspace(); return; }
+  if (!categoriesOnly && !pending.settings.valueColumn) { dataWorkspace.message = "Choose a statistic column."; renderDataWorkspace(); return; }
+  if (!categoriesOnly && !await confirmDataReplacement()) return;
+  if (dataWorkspace.pending !== pending) return;
+  if (categoriesOnly) {
+    const colors = ["#466db2", "#d87542", "#458e78", "#a067a6", "#b09a35", "#c95567", "#608f9b"];
+    for (const name of additions) { let number = 1; while (state.categoryGroups.some((group) => group.id === `group-${number}`)) number++;
+      const id = `group-${number}`;
+      state.categoryGroups.push({ id, name, color: colors[state.categoryGroups.length % colors.length] }); }
+    for (const item of review.accepted) { const name = item.row[pending.settings.categoryColumn]; if (name) state.placeCategories[item.code] = state.categoryGroups.find((group) => group.name === name).id; }
+    state.mapMode = "categories";
+  } else {
+    let codeColumn = "resolved_psgc_code"; while (pending.columns.includes(codeColumn)) codeColumn = `_${codeColumn}`;
+    state.importedRows = review.accepted.map((item) => ({ ...item.row, [codeColumn]: item.code }));
+    state.columns = [...pending.columns, codeColumn]; state.keyColumn = codeColumn; state.valueColumn = pending.settings.valueColumn;
+    state.statisticLabel = pending.settings.valueColumn.slice(0, 60);
+    state.labelColumn = chooseColumn(pending.columns, ["label", "annotation", "note"], ""); state.comparison = { ...state.comparison, enabled: false };
+    state.placeOverrides = {}; state.selectedCode = null; state.mapMode = "statistics";
+    state.projectName = dataWorkspace.file.name.replace(/\.(?:csv|xlsx)$/i, ""); state.layoutTitle = state.projectName;
+    state.metricPeriod = ""; state.metricUnit = ""; state.metricSource = "";
+    state.sourceNote = `Statistics imported from ${dataWorkspace.file.name}. Confirm their source, unit and period. Boundaries remain their documented historical snapshot.`;
+    resetWorkspaceEdits();
+  }
+  state.importProvenance = { fileName: dataWorkspace.file.name.slice(0, 240), sheetName: (pending.sheetName || "").slice(0, 128), matchMode: pending.settings.matchMode,
+    rowCount: pending.rows.length, appliedRows: review.accepted.length, skippedRows: review.skipped.length, categoryOverlay: categoriesOnly };
+  dataWorkspace.message = `${review.accepted.length.toLocaleString()} rows applied; ${review.skipped.length.toLocaleString()} skipped.${categoriesOnly ? " Existing statistics are preserved. Blank categories leave assignments unchanged." : " Original columns are preserved alongside reviewed place codes."}`;
+  dataWorkspace.pending = null; dataWorkspace.file = null; dataWorkspace.tablePage = 0; render();
+}
+
+function applyPeriodComparison() {
+  const value = (id) => document.getElementById(id).value;
+  const comparison = { enabled: true, baselineColumn: value("comparisonBaselineSelect"), currentColumn: value("comparisonCurrentSelect"), method: value("comparisonMethodSelect"), baselinePeriod: value("comparisonBaselinePeriod").trim(), currentPeriod: value("comparisonCurrentPeriod").trim() };
+  if (!comparison.baselineColumn || !comparison.currentColumn || comparison.baselineColumn === comparison.currentColumn) { dataWorkspace.message = "Choose two different columns for the baseline and current period."; renderDataWorkspace(); return; }
+  if (!comparison.baselinePeriod || !comparison.currentPeriod) { dataWorkspace.message = "Name both reference periods so the comparison is explicit."; renderDataWorkspace(); return; }
+  if (!state.importedRows.some((row) => Number.isFinite(getComparisonValueDetails(row, comparison).value))) { dataWorkspace.message = "No valid comparison pairs exist. Check the columns; percentage change needs a positive baseline."; renderDataWorkspace(); return; }
+  state.comparison = comparison; state.mapMode = "statistics";
+  dataWorkspace.message = "Comparison applied. Manual statistic values are ignored while comparing; custom labels and saved edits are preserved. Review the unit and source before exporting."; render();
+}
+
+function renderDataWorkspace(join) {
+  const status = document.getElementById("dataWorkspaceStatus"); if (!status) return;
+  status.textContent = dataWorkspace.message; document.getElementById("csvInput").disabled = dataWorkspace.loading;
+  const pending = dataWorkspace.pending, controls = document.getElementById("pendingImportControls"); controls.hidden = !pending;
+  if (pending) {
+    const options = (selected, blank = false) => `${blank ? '<option value="">None</option>' : ""}${pending.columns.map((column) => `<option value="${escapeAttr(column)}"${column === selected ? " selected" : ""}>${escapeHtml(column)}</option>`).join("")}`;
+    for (const [id, key, blank] of [["importKeySelect", "keyColumn"], ["importParentSelect", "parentColumn", true], ["importValueSelect", "valueColumn"], ["importCategorySelect", "categoryColumn", true]]) document.getElementById(id).innerHTML = options(pending.settings[key], blank);
+    document.getElementById("importMatchModeSelect").value = pending.settings.matchMode; document.getElementById("importDataModeSelect").value = pending.settings.mode;
+    document.getElementById("importDuplicateSelect").value = pending.settings.duplicates;
+    const sheet = document.getElementById("importSheetSelect"); sheet.innerHTML = (pending.sheets || []).map((name) => `<option value="${escapeAttr(name)}"${name === pending.sheetName ? " selected" : ""}>${escapeHtml(name)}</option>`).join(""); sheet.parentElement.hidden = !pending.sheets;
+    document.getElementById("importParentField").hidden = pending.settings.matchMode !== "name";
+    document.getElementById("importValueField").hidden = pending.settings.mode === "category"; document.getElementById("importCategoryField").hidden = pending.settings.mode !== "category";
+    const review = importReview(), pageCount = Math.max(1, Math.ceil(review.records.length / 20)); dataWorkspace.reviewPage = clamp(dataWorkspace.reviewPage, 0, pageCount - 1);
+    const reviewSignature = JSON.stringify([state.boundarySource, state.scopeId, state.level, pending.settings, [...dataWorkspace.choices], review.accepted.length, review.skipped.length]);
+    if (pending.reviewSignature !== reviewSignature) document.getElementById("acknowledgeSkippedInput").checked = false;
+    pending.reviewSignature = reviewSignature;
+    document.getElementById("pendingImportSummary").textContent = `${review.records.length.toLocaleString()} rows · ${review.accepted.length.toLocaleString()} ready · ${review.skipped.length.toLocaleString()} excluded · ${review.ambiguousCount} ambiguous · ${review.duplicateCount} duplicate rows · ${review.invalidValueCount} invalid statistics. Matches use this map level and area; names are exact apart from case and whitespace. Blank statistics remain missing; zero is valid.`;
+    const page = review.records.slice(dataWorkspace.reviewPage * 20, dataWorkspace.reviewPage * 20 + 20);
+    document.getElementById("pendingImportRows").innerHTML = `<table class="review-table"><caption>Place matching review — page ${dataWorkspace.reviewPage + 1} of ${pageCount}</caption><thead><tr><th scope="col">Row</th><th scope="col">Input</th><th scope="col">Match</th><th scope="col">Status</th></tr></thead><tbody>${page.map((record) => `<tr><th scope="row">${record.index + 1}</th><td>${escapeHtml(record.row[pending.settings.keyColumn])}</td><td>${record.candidates.length > 1 ? `<select aria-label="Resolve data row ${record.index + 1}" data-resolve-row="${record.index + 1}"><option value="">Exclude unresolved row</option>${record.candidates.map((feature) => `<option value="${escapeAttr(feature.code)}"${record.code === feature.code ? " selected" : ""}>${escapeHtml(`${feature.name} · ${featurePath(feature)} · ${feature.code}`)}</option>`).join("")}</select>` : escapeHtml(record.feature ? `${record.feature.name} · ${record.feature.code}` : "No match")}</td><td>${escapeHtml(record.reason)}</td></tr>`).join("")}</tbody></table>`;
+    document.getElementById("importReviewPrevious").disabled = dataWorkspace.reviewPage === 0; document.getElementById("importReviewNext").disabled = dataWorkspace.reviewPage + 1 >= pageCount;
+    document.getElementById("acknowledgeSkippedField").hidden = !review.skipped.length;
+    document.getElementById("applyImportButton").disabled = !review.accepted.length || dataWorkspace.loading;
+  }
+  const comparison = state.comparison || {}, comparisonPanel = document.getElementById("periodComparisonControls"); comparisonPanel.hidden = !state.columns.length;
+  const comparisonKey = JSON.stringify([state.columns, comparison]);
+  if (comparisonPanel.dataset.signature !== comparisonKey) {
+    for (const [id, selected] of [["comparisonBaselineSelect", comparison.baselineColumn], ["comparisonCurrentSelect", comparison.currentColumn]]) document.getElementById(id).innerHTML = `<option value="">Choose column</option>${state.columns.filter((column) => column !== state.keyColumn).map((column) => `<option value="${escapeAttr(column)}"${column === selected ? " selected" : ""}>${escapeHtml(column)}</option>`).join("")}`;
+    document.getElementById("comparisonMethodSelect").value = comparison.method || "absolute"; document.getElementById("comparisonBaselinePeriod").value = comparison.baselinePeriod || ""; document.getElementById("comparisonCurrentPeriod").value = comparison.currentPeriod || "";
+    comparisonPanel.dataset.signature = comparisonKey;
+  }
+  const comparisonIssues = comparison.enabled ? state.importedRows.filter((row) => !Number.isFinite(getComparisonValueDetails(row).value)).length : 0;
+  document.getElementById("comparisonActiveNotice").textContent = comparison.enabled ? `${comparison.method === "percent" ? "Percentage" : "Absolute"} change: ${comparison.baselinePeriod} → ${comparison.currentPeriod}. ${comparisonIssues} source rows cannot be calculated.` : "Comparison is off. Values come from the selected statistic column.";
+  document.getElementById("clearComparisonButton").disabled = !comparison.enabled;
+  const provenance = state.importProvenance;
+  document.getElementById("importProvenanceNotice").textContent = provenance ? `Last reviewed import: ${provenance.fileName}${provenance.sheetName ? ` / ${provenance.sheetName}` : ""}; ${provenance.appliedRows} applied, ${provenance.skippedRows} skipped; ${provenance.matchMode === "name" ? "exact names and parent context" : "place codes"}.${provenance.categoryOverlay ? " Category overlay; statistics kept." : ""}` : "";
+  renderLinkedDataTable(join);
+}
+
+function renderLinkedDataTable(join = buildJoin()) {
+  const container = document.getElementById("linkedDataTable"); if (!container) return;
+  const query = normalizePlaceName(dataWorkspace.tableQuery), categories = state.mapMode === "categories", comparison = state.comparison?.enabled;
+  const rows = [...new Map(getVisibleFeatures().map((feature) => [feature.code, feature])).values()].filter((feature) => {
+    const hasValue = categories ? Boolean(state.placeCategories[feature.code]) : join.valueByCode.has(feature.code);
+    return (!query || normalizePlaceName(`${feature.name} ${feature.code} ${featurePath(feature)}`).includes(query)) && (dataWorkspace.tableFilter === "all" || dataWorkspace.tableFilter === "selected" && feature.code === state.selectedCode || dataWorkspace.tableFilter === "missing" && !hasValue || dataWorkspace.tableFilter === "mapped" && hasValue);
+  });
+  const pages = Math.max(1, Math.ceil(rows.length / 20)); dataWorkspace.tablePage = clamp(dataWorkspace.tablePage, 0, pages - 1);
+  const page = rows.slice(dataWorkspace.tablePage * 20, dataWorkspace.tablePage * 20 + 20);
+  document.getElementById("dataTableCount").textContent = `${rows.length.toLocaleString()} matching places · page ${dataWorkspace.tablePage + 1} of ${pages}. Edits apply on leaving a cell; selecting a place links to the map.`;
+  const cell = (feature) => {
+    const row = join.importedRowByCode.get(feature.code), value = join.valueByCode.get(feature.code);
+    if (categories) return `<td><select data-data-code="${escapeAttr(feature.code)}" data-data-category="true" aria-label="Category for ${escapeAttr(feature.name)}"><option value="">Unassigned</option>${state.categoryGroups.map((group) => `<option value="${escapeAttr(group.id)}"${state.placeCategories[feature.code] === group.id ? " selected" : ""}>${escapeHtml(group.name)}</option>`).join("")}</select></td>`;
+    if (comparison) return [state.comparison.baselineColumn, state.comparison.currentColumn].map((column) => `<td>${row ? `<input type="text" inputmode="decimal" maxlength="2000" aria-label="${escapeAttr(`${feature.name}: ${column}`)}" data-data-code="${escapeAttr(feature.code)}" data-data-column="${escapeAttr(column)}" value="${escapeAttr(row[column] ?? "")}">` : "No source row"}</td>`).join("") + `<td>${Number.isFinite(value) ? escapeHtml(formatNumber(value)) : "Missing"}</td>`;
+    const raw = state.placeOverrides[feature.code]?.value ?? row?.[state.valueColumn] ?? "";
+    return `<td><input type="text" inputmode="decimal" maxlength="120" aria-label="Statistic for ${escapeAttr(feature.name)}" data-data-code="${escapeAttr(feature.code)}" value="${escapeAttr(raw)}"></td>`;
+  };
+  container.innerHTML = `<table class="review-table"><caption>Editable data for this map area</caption><thead><tr><th scope="col">Place</th><th scope="col">Code</th>${comparison && !categories ? `<th scope="col">${escapeHtml(state.comparison.baselinePeriod)}</th><th scope="col">${escapeHtml(state.comparison.currentPeriod)}</th><th scope="col">Change</th>` : `<th scope="col">${categories ? "Category" : "Statistic"}</th>`}</tr></thead><tbody>${page.map((feature) => `<tr${feature.code === state.selectedCode ? ' aria-current="true"' : ""}><th scope="row"><button type="button" class="text-button" data-select-data-place="${escapeAttr(feature.code)}">${escapeHtml(feature.name)}</button><small>${escapeHtml(featurePath(feature))}</small></th><td>${escapeHtml(feature.code)}</td>${cell(feature)}</tr>`).join("") || `<tr><td colspan="5">No places match these filters.</td></tr>`}</tbody></table>`;
+  document.getElementById("dataTablePrevious").disabled = dataWorkspace.tablePage === 0; document.getElementById("dataTableNext").disabled = dataWorkspace.tablePage + 1 >= pages;
+}

@@ -1,10 +1,18 @@
 "use strict";
 
 function getFeatureFill(feature, value, scale) {
+  if (state.mapMode === "categories") {
+    const group = categoryForPlace(feature.code);
+    return typeof categoryPatternFill === "function" ? categoryPatternFill(group) : group?.color || state.missingColor;
+  }
   if (!Number.isFinite(value)) {
     return state.missingColor;
   }
   return scale.colorForValue(value);
+}
+
+function categoryForPlace(code) {
+  return state.categoryGroups.find((group) => group.id === state.placeCategories[code]) || null;
 }
 
 function buildScale(features, valueByCode) {
@@ -37,6 +45,7 @@ function buildScale(features, valueByCode) {
   if (state.classification === "continuous") {
     return {
       colors,
+      domain: [min, max],
       colorForValue(value) {
         const t = max === min ? 1 : (value - min) / (max - min);
         return interpolateRamp(ramp, clamp(t, 0, 1));
@@ -54,6 +63,15 @@ function buildScale(features, valueByCode) {
         return colors[bin === -1 ? colors.length - 1 : bin];
       }
     };
+  }
+
+  if (state.classification === "natural") {
+    const thresholds = naturalBreakThresholds(values, colors.length);
+    const naturalColors = sampleColors(ramp, thresholds.length + 1);
+    return { colors: naturalColors, labels: legendLabels(min, max, thresholds), colorForValue(value) {
+      const index = thresholds.findIndex((threshold) => value <= threshold);
+      return naturalColors[index < 0 ? naturalColors.length - 1 : index];
+    } };
   }
 
   if (state.classification === "custom" && customThresholds.length) {
@@ -129,4 +147,59 @@ function parseThresholds(value) {
 
 function legendLabels(min, max, thresholds) {
   return [min, ...thresholds, max].map((value) => formatNumber(value));
+}
+
+let naturalBreakCache = { key: "", thresholds: [] };
+function naturalBreakThresholds(sortedValues, count) {
+  const key = `${count}:${sortedValues.join(",")}`;
+  if (naturalBreakCache.key === key) return naturalBreakCache.thresholds.slice();
+  const values = [], weights = [];
+  for (const value of sortedValues) {
+    if (!Number.isFinite(value)) continue;
+    if (values.at(-1) === value) weights[weights.length - 1]++;
+    else { values.push(value); weights.push(1); }
+  }
+  const size = values.length, groups = Math.min(Math.max(1, Math.round(count)), size);
+  if (groups <= 1) return [];
+  const magnitude = Math.max(Math.abs(values[0]), Math.abs(values.at(-1))) || 1;
+  const origin = values[Math.floor(size / 2)] / magnitude;
+  const weight = new Float64Array(size + 1), sum = new Float64Array(size + 1), squared = new Float64Array(size + 1);
+  for (let i = 0; i < size; i++) {
+    const x = values[i] / magnitude - origin;
+    weight[i + 1] = weight[i] + weights[i];
+    sum[i + 1] = sum[i] + x * weights[i];
+    squared[i + 1] = squared[i] + x * x * weights[i];
+  }
+  const cost = (left, right) => {
+    const total = sum[right] - sum[left];
+    return Math.max(0, squared[right] - squared[left] - total * total / (weight[right] - weight[left]));
+  };
+  let previous = new Float64Array(size + 1).fill(Infinity);
+  previous[0] = 0;
+  const splits = [];
+  // Sorted squared-error partitions have monotone split points; divide-and-conquer keeps nationwide data practical.
+  for (let group = 1; group <= groups; group++) {
+    const current = new Float64Array(size + 1).fill(Infinity), split = new Int32Array(size + 1);
+    const solve = (left, right, start, end) => {
+      if (left > right) return;
+      const middle = (left + right) >> 1;
+      let best = start;
+      for (let i = start; i <= Math.min(end, middle - 1); i++) {
+        const candidate = previous[i] + cost(i, middle);
+        if (candidate < current[middle]) { current[middle] = candidate; best = i; }
+      }
+      split[middle] = best;
+      solve(left, middle - 1, start, best);
+      solve(middle + 1, right, best, end);
+    };
+    solve(group, size, group - 1, size - 1);
+    splits.push(split); previous = current;
+  }
+  const thresholds = [];
+  for (let group = groups - 1, end = size; group > 0; group--) {
+    end = splits[group][end]; thresholds.push(values[end - 1]);
+  }
+  thresholds.reverse();
+  naturalBreakCache = { key, thresholds };
+  return thresholds.slice();
 }

@@ -84,13 +84,17 @@ for (const match of html.matchAll(/<(\/?)([a-z][\w-]*)\b([^>]*)>/gi)) {
   if (!voidTags.has(tag) && !match[3].trim().endsWith("/")) parents.push(node);
 }
 const document = {
-  activeElement: null, documentElement: { dataset: {} }, addEventListener() {},
+  activeElement: null, documentElement: { dataset: {} }, listeners: new Map(),
+  addEventListener(type, listener, options = {}) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push({ listener, once: Boolean(options.once) });
+  },
   getElementById(id) { assert(byId.has(id), "JavaScript references a missing HTML control: " + id); return byId.get(id); },
   querySelectorAll: query, querySelector: (selector) => query(selector)[0] || null,
   createElementNS: (_namespace, tag) => element(tag)
 };
 const context = vm.createContext({ document, window: { matchMedia: () => media }, console, Intl, Map, Set, Number, String, Math, URL, Blob, Image: function Image() {} });
-for (const file of ["data", "state", "utils", "boundary-detail", "boundary-loader", "csv", "matching", "classification", "render-utils", "export", "ui", "app"]) {
+for (const file of ["data", "state", "utils", "boundary-detail", "boundary-loader", "csv", "matching", "classification", "render-utils", "export", "map-editing", "ui", "app"]) {
   vm.runInContext(await readFile("src/" + file + ".js", "utf8"), context, { filename: "src/" + file + ".js" });
 }
 const { state, el, workspaceUi } = vm.runInContext("({ state, el, workspaceUi })", context);
@@ -468,3 +472,75 @@ for (const failure of [{ unavailable: true }, { failWrite: true }]) {
   blocked.choose("system"); blocked.os(true); assert.equal(blocked.root.dataset.theme, "dark");
 }
 console.log("Theme preference passed: system/light/dark, persistence, OS changes, invalid storage, and unavailable storage");
+
+state.boundarySource = "fixture"; state.scopeId = "PH"; state.level = "province";
+const categoryFeatures = context.getVisibleFeatures(), categoryCode = categoryFeatures[0].code;
+const preservedStatistics = JSON.stringify({ rows: state.importedRows, overrides: state.placeOverrides });
+assert.equal(workspaceUi.categoryPaint, false);
+el.mapModeSelect.value = "categories"; await emit(el.mapModeSelect, "change");
+context.syncCategoryControls(categoryFeatures);
+assert.equal(el.categoryControls.hidden, false); assert.equal(el.statisticsColors.hidden, true);
+assert.equal(el.categoryPaintInput.checked, false, "switching modes never enables painting");
+el.categoryNameInput.value = "Priority <group>"; await emit(el.categoryNameInput, "change");
+el.categoryColorInput.value = "#123456"; await emit(el.categoryColorInput, "change");
+state.selectedCode = categoryCode;
+context.syncCategoryControls(categoryFeatures);
+assert.match(el.selectedCategorySelect.innerHTML, /Priority &lt;group&gt;/, "category text must be escaped in HTML controls");
+await emit(el.assignCategoryButton, "click");
+assert.equal(state.placeCategories[categoryCode], "group-1");
+assert.equal(context.categoryForPlace(categoryCode).color, "#123456");
+el.categoryPaintInput.checked = true; await emit(el.categoryPaintInput, "change");
+assert.equal(workspaceUi.categoryPaint, true); assert.equal(el.stopCategoryPaintButton.hidden, false);
+await emit(document, "keydown", { key: "Escape" });
+assert.equal(workspaceUi.categoryPaint, false, "Escape must end painting");
+el.categoryPaintInput.checked = true; await emit(el.categoryPaintInput, "change");
+context.setActivePanel("places"); assert.equal(workspaceUi.categoryPaint, false, "navigating away must end painting");
+await emit(el.addCategoryButton, "click");
+assert.equal(state.categoryGroups.length, 2); assert.equal(workspaceUi.activeCategoryId, "group-2");
+workspaceUi.activeCategoryId = "group-1";
+await emit(el.removeCategoryButton, "click");
+assert.equal(context.categoryForPlace(categoryCode), null, "deleting a group removes its assignments");
+assert.equal(state.categoryGroups[0].id, "group-2", "deleting a group preserves other group identities");
+context.syncCategoryControls(categoryFeatures);
+el.selectedCategorySelect.value = "group-2"; await emit(el.assignCategoryButton, "click");
+assert.equal(state.placeCategories[categoryCode], "group-2");
+await emit(el.clearCategoryButton, "click"); assert.equal(context.categoryForPlace(categoryCode), null);
+el.mapModeSelect.value = "statistics"; await emit(el.mapModeSelect, "change");
+assert.equal(JSON.stringify({ rows: state.importedRows, overrides: state.placeOverrides }), preservedStatistics, "category edits and mode switches preserve all statistics");
+console.log("Category UI passed: explicit painting, keyboard assignment controls, escaping, group edits/deletion, and preserved statistics");
+
+state.importedRows = []; state.placeOverrides = {}; workspaceUi.drafts.clear();
+state.placeCategories = { [categoryCode]: "group-2" };
+const categoryReplacement = context.confirmDataReplacement({ project: true });
+assert.equal(el.replaceDataDialog.open, true, "opening a project must guard a categories-only map");
+assert.match(el.replaceDialogText.textContent, /including categories/);
+await emit(el.cancelReplaceButton, "click");
+assert.equal(await categoryReplacement, false); assert.equal(state.placeCategories[categoryCode], "group-2");
+delete state.placeCategories[categoryCode];
+const renamedReplacement = context.confirmDataReplacement({ project: true });
+assert.equal(el.replaceDataDialog.open, true, "custom group definitions are work even without assigned places");
+await emit(el.cancelReplaceButton, "click"); assert.equal(await renamedReplacement, false);
+assert.equal(await context.confirmDataReplacement(), true, "importing statistics preserves categories and needs no category-only replacement prompt");
+
+state.mapMode = "categories";
+const bulkEditing = vm.runInContext("mapEditing", context);
+context.syncMapEditingControls(categoryFeatures);
+el.bulkPlaceFilter.value = categoryFeatures[0].name;
+await emit(el.bulkPlaceFilter, "input");
+await emit(el.selectFilteredPlacesButton, "click");
+assert(bulkEditing.selectedCodes.has(categoryCode));
+await emit(el.bulkAssignCategoryButton, "click"); assert.equal(state.placeCategories[categoryCode], "group-2");
+await emit(el.hideSelectedButton, "click");
+assert(state.hiddenCodes.includes(categoryCode)); assert.match(el.bulkPlaceList.innerHTML, /Hidden/);
+await emit(el.isolateSelectedButton, "click");
+assert.equal(context.filterVisibleMapFeatures(categoryFeatures).length, 0);
+assert.equal(el.showAllPlacesButton.disabled, false, "Show all remains usable when every place is hidden");
+await emit(el.showAllPlacesButton, "click");
+assert.equal(context.filterVisibleMapFeatures(categoryFeatures), categoryFeatures);
+const parentCode = categoryFeatures[0].regionCode;
+el.bulkParentSelect.value = parentCode; await emit(el.selectParentChildrenButton, "click");
+assert.equal(bulkEditing.selectedCodes.size, new Set(categoryFeatures.filter((feature) => feature.regionCode === parentCode).map((feature) => feature.code)).size);
+await emit(el.selectAllPlacesButton, "click");
+assert.equal(bulkEditing.selectedCodes.size, new Set(categoryFeatures.map((feature) => feature.code)).size);
+await emit(el.clearBulkSelectionButton, "click"); assert.equal(bulkEditing.selectedCodes.size, 0);
+console.log("Bulk UI passed: filtered/parent/scope selection, atomic assignment, hide/isolate and recovery from an empty map");

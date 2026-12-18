@@ -95,7 +95,7 @@ const context = vm.createContext({ document, window: node("window"), DOMPoint: P
   cancelAnimationFrame(id) { animationFrames.delete(id); },
   ResizeObserver: class { constructor(callback) { this.callback = callback; resizeObservers.push(this); } observe(target) { this.target = target; } }
 });
-for (const file of ["data", "state", "utils", "boundary-detail", "boundary-loader", "csv", "matching", "classification", "render-utils", "map-performance", "export", "ui", "app"]) {
+for (const file of ["data", "state", "utils", "boundary-detail", "boundary-loader", "csv", "matching", "classification", "render-utils", "map-performance", "export", "map-editing", "ui", "app"]) {
   vm.runInContext(await readFile("src/" + file + ".js", "utf8"), context, { filename: "src/" + file + ".js" });
 }
 const { state, el } = vm.runInContext("({ state, el })", context);
@@ -333,7 +333,7 @@ try {
   emit(el.mapSvg, "pointermove", { target: resizedGeography, clientX: viewport.left + viewport.width - 1, clientY: viewport.top + viewport.height - 1 });
   assert.equal(el.mapTooltip.hidden, false);
   assert(el.mapTooltip.innerHTML.includes(context.placeDetailsMarkup(features[0], 10, join)), "actual pointer hover must use the rendered join's shared place details");
-  assert.match(el.mapTooltip.innerHTML, /CSV column: value/); assert.match(el.mapTooltip.innerHTML, /Hover CSV annotation/);
+  assert.match(el.mapTooltip.innerHTML, /Imported column: value/); assert.match(el.mapTooltip.innerHTML, /Hover CSV annotation/);
   tooltipInsideCanvas();
   assert(el.mapStage.getBoundingClientRect().left + parseFloat(el.mapTooltip.style.left) + desiredTooltip.width < viewport.left + viewport.width - 1,
     "right-edge tooltip must flip to the left of the pointer");
@@ -731,3 +731,86 @@ context.renderMap(regionalFeatures, { valueByCode: new Map(), importedRowByCode:
 assert.equal(state.camera, null, "fixture cameras must not depend on generated metadata");
 near(box()[0], 100, "fixture camera must restore independently");
 console.log("Camera restoration passed: metadata readiness, deferred detailed borders, and independent fixture cameras");
+
+Object.assign(state, { boundarySource: "fixture", scopeId: "PH", level: "province", mapMode: "categories", selectedCode: null, placeCategories: {}, categoryGroups: [{ id: "group-1", name: "Priority", color: "#123456" }] });
+context.getScope = () => context.getScopes().find((scope) => scope.id === "PH");
+const paintFeatures = context.getVisibleFeatures(), paintJoin = { valueByCode: new Map(), importedRowByCode: new Map() };
+const paintUi = vm.runInContext("workspaceUi", context);
+vm.runInContext("layoutEditor.enabled = false", context);
+paintUi.activeCategoryId = "group-1"; paintUi.editorOpen = false;
+el.categoryPaintInput = node("input"); el.stopCategoryPaintButton = node("button");
+let paintQueued = 0;
+context.queueProjectSession = () => { paintQueued++; };
+context.render = () => context.renderMap(paintFeatures, paintJoin);
+context.renderMap(paintFeatures, paintJoin);
+context.setCategoryPaint(true);
+let paintTarget = el.mapSvg.querySelector(".map-feature");
+const paintCode = paintTarget.getAttribute("data-code");
+emit(el.mapSvg, "keydown", { key: "Enter", target: paintTarget });
+assert.equal(state.placeCategories[paintCode], "group-1");
+assert.equal(paintQueued, 1, "keyboard painting must explicitly queue recovery/history");
+assert.equal(state.selectedCode, null, "painting must not select a place and open its editor");
+assert.equal(paintUi.editorOpen, false);
+assert.equal(document.activeElement.getAttribute("data-code"), paintCode, "keyboard paint must restore focus to the replacement boundary");
+paintTarget = document.activeElement;
+emit(el.mapSvg, "keydown", { key: " ", target: paintTarget });
+assert.equal(paintQueued, 2, "Space must share the keyboard paint path");
+delete state.placeCategories[paintCode];
+paintTarget = document.activeElement;
+emit(el.mapSvg, "pointerdown", { target: paintTarget, clientX: 200, clientY: 200 });
+emit(el.mapSvg, "pointermove", { clientX: 250, clientY: 250 });
+emit(el.mapSvg, "pointerup", { clientX: 250, clientY: 250 });
+emit(el.mapSvg, "click", { target: paintTarget });
+assert.equal(state.placeCategories[paintCode], undefined, "dragging must pan without assigning a category");
+context.setCategoryPaint(false);
+emit(el.mapSvg, "click", { target: paintTarget });
+assert.equal(state.selectedCode, paintCode, "painting off must restore normal inspection");
+assert.equal(state.placeCategories[paintCode], undefined);
+console.log("Category navigation passed: Enter/Space painting and recovery queue, preserved focus, uninterrupted painting, pan safety and inspection");
+
+Object.assign(state, { boundarySource: "fixture", scopeId: "PH", level: "province", mapMode: "statistics", classification: "equal", bins: 3, customColors: [], reverseColors: false, selectedCode: null, hiddenCodes: [], isolatedCodes: null, isolationLevel: null, showLayoutText: false, showMapLegend: true, labelMode: "none", camera: null });
+context.setCategoryPaint(false);
+vm.runInContext('mapViewBox = null; mapViewKey = "";', context);
+const visibilityFeatures = [0, 100, 300].map((x, index) => ({ code: "visibility-" + index, name: "Visibility place " + index, level: "province", polygons: [square(x)], polygonGroups: [[square(x)]] }));
+const visibilityJoin = { valueByCode: new Map(visibilityFeatures.map((feature, index) => [feature.code, index * 100])), importedRowByCode: new Map() };
+const drawVisibility = () => context.renderMap(context.filterVisibleMapFeatures(visibilityFeatures), visibilityJoin, visibilityFeatures);
+drawVisibility();
+const completeVisibilityBox = box(), completeScale = vm.runInContext("renderedScale", context);
+const completeBreaks = Array.from(completeScale.labels);
+state.hiddenCodes = [visibilityFeatures[2].code]; drawVisibility();
+const hiddenScale = vm.runInContext("renderedScale", context);
+assert.deepEqual(Array.from(hiddenScale.labels), completeBreaks, "hiding a place must retain classification breaks from the complete scoped dataset");
+for (const value of [0, 50, 100, 150, 200]) assert.equal(hiddenScale.colorForValue(value), completeScale.colorForValue(value));
+near(box()[2], completeVisibilityBox[2], "hiding without isolation must preserve the complete-area camera");
+state.classification = "continuous"; drawVisibility();
+const continuousScopeScale = context.buildScale(visibilityFeatures, visibilityJoin.valueByCode);
+const continuousScopeLabels = context.legendEntries(continuousScopeScale, visibilityFeatures, visibilityJoin).map((entry) => entry.autoLabel);
+let continuousFilteredScale = vm.runInContext("renderedScale", context);
+assert.deepEqual(Array.from(continuousFilteredScale.domain), [0, 200]);
+assert.deepEqual(context.legendEntries(continuousFilteredScale, context.filterVisibleMapFeatures(visibilityFeatures), visibilityJoin).map((entry) => entry.autoLabel), continuousScopeLabels, "hiding an extreme must not relabel the unchanged continuous ramp");
+state.isolatedCodes = [visibilityFeatures[1].code]; state.isolationLevel = "province"; drawVisibility();
+continuousFilteredScale = vm.runInContext("renderedScale", context);
+const isolatedContinuousLegend = context.legendEntries(continuousFilteredScale, context.filterVisibleMapFeatures(visibilityFeatures), visibilityJoin);
+assert.deepEqual(isolatedContinuousLegend.map((entry) => entry.autoLabel), continuousScopeLabels, "isolating a middle value must retain the full continuous domain in the legend");
+assert.equal(isolatedContinuousLegend.at(-1).autoLabel, context.formatNumber(200));
+assert.equal(isolatedContinuousLegend.at(-1).color, continuousFilteredScale.colorForValue(200), "the full-domain maximum label must match its actual fill color");
+const continuousMidpoint = isolatedContinuousLegend.find((entry) => entry.autoLabel === context.formatNumber(100));
+assert.equal(continuousMidpoint.color, continuousFilteredScale.colorForValue(100), "the midpoint label must match its actual fill after isolation");
+state.classification = "equal"; state.isolatedCodes = null; state.isolationLevel = null;
+state.hiddenCodes = []; state.isolatedCodes = [visibilityFeatures[0].code]; state.isolationLevel = "province"; drawVisibility();
+const firstIsolatedBox = box();
+assert(firstIsolatedBox[2] < completeVisibilityBox[2] / 5, "isolation must fit the chosen place rather than leave the whole-country extent");
+assert(firstIsolatedBox[0] <= 0 && firstIsolatedBox[0] + firstIsolatedBox[2] >= 10, "the isolated fit must contain the selected geography");
+state.isolatedCodes = [visibilityFeatures[1].code]; drawVisibility();
+assert(box()[0] > firstIsolatedBox[0] + 50, "changing the custom isolation must refit to the new geography");
+state.isolatedCodes = null; state.isolationLevel = null; drawVisibility();
+box().forEach((number, index) => near(number, completeVisibilityBox[index], "Show all must restore the complete-area fit"));
+state.hiddenCodes = visibilityFeatures.map((feature) => feature.code); drawVisibility();
+assert(box().every(Number.isFinite) && box()[2] > 0 && box()[3] > 0, "hiding every place must leave a finite recoverable camera");
+assert.match(el.mapSvg.querySelector("text").textContent, /Show all/, "an empty filtered map must explain its recovery action");
+state.hiddenCodes = []; state.isolatedCodes = []; state.isolationLevel = "province"; drawVisibility();
+assert(box().every(Number.isFinite) && box()[2] > 0 && box()[3] > 0, "an intentionally empty isolation must retain a usable camera");
+state.isolatedCodes = null; state.isolationLevel = null; drawVisibility();
+assert.equal(el.mapSvg.querySelectorAll(".map-feature").length, visibilityFeatures.length, "Show all must redraw every place after an all-hidden map");
+box().forEach((number, index) => near(number, completeVisibilityBox[index], "recovery from an empty isolation must restore the complete-area fit"));
+console.log("Visibility navigation passed: stable statistical breaks, custom isolation fitting, full-area restoration and finite all-hidden recovery");

@@ -4,6 +4,19 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### Added
+
+- Add local CSV/XLSX import review with exact code or exact name/parent matching, explicit ambiguity resolution, first/last/exclude duplicate choices, invalid-statistic exclusion and skipped-row acknowledgement before Apply. Preserve blank versus zero and original accepted columns. Add worksheet selection, categorical overlays that retain statistics, and a searchable/paged editable table linked to map selection.
+- Add named baseline/current period comparisons with absolute and percentage change. Missing/nonfinite pairs and zero/negative percentage baselines remain missing. Keep source rows, raw metric metadata, custom labels and dormant manual values intact; ignore numeric overrides while comparing and restore them when comparison is turned off.
+- Extend Categories mode with solid/diagonal/dot/crosshatch fills, group reordering, erase and eyedropper tools, rectangle/lasso/multi-place selection, parent/filter selection and bulk category assignment. Add saved hide/isolate/restore controls without deleting underlying data. Keep the 32-category limit and explicit keyboard assignment controls.
+- Add natural breaks (Jenks), 1–4-column legends, bounded small-place callouts and a repositionable detail inset using loaded geometry. Preserve visibility in ordinary and batch exports, and remove editing selection outlines/handles from final output.
+- Add JPEG, native Print/Save as PDF and cancellable ZIP exports for up to 100 selected areas/128 MB of map data, with source/area manifests and working-map restoration on success, failure or cancel. Retain PNG/SVG, transparency where supported, dimensions and page preview.
+- Add CSV/XLSX/JSON drag/drop and reviewed JSON project merging with explicit conflict preferences, safe category-ID remapping and statistic compatibility checks. Keep the current layout, camera and visibility; preserve undoable applied changes.
+- Add a pinned-source PSGC reference CLI and boundary-dialog source status. The tool validates workbook hashes/layout/hierarchy and atomically publishes exact-code reconciliation outputs without updating geometry or guessing crosswalks. The Q3 2026 official release announcement is verified, but recorded workbook requests returned HTTP 403 and the browser remained at security verification; no newer workbook rows or counts are bundled.
+- Vendor SheetJS CE 0.20.3 mini under Apache-2.0 with a source/checksum record. Bound local parsing by file/cell/row sizes, worker time and checked XLSX expansion; do not evaluate formulas.
+
+These changes are not part of a tagged release; the published editor deploys from `master`.
+
 ### Repository
 
 - Refresh the README with an illustrative showcase, current setup/user guide, privacy/recovery behavior, data provenance and measured-next-step roadmap. Align contribution/security guides, data guides and issue/PR templates with the current editor and pinned full-build workflow.

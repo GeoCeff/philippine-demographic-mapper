@@ -1,19 +1,49 @@
 # Demographic Map Maker Plan
 
-Baseline planning date: 2026-05-27. Implementation update: 2026-10-25.
+Baseline planning date: 2026-05-27. Local implementation completion status: 2026-10-27.
 
-The current app keeps its dependency-free static implementation. Real historical boundaries at every level, nationwide/scoped barangay loading, per-place labels/statistics, manual edits, and SVG/PNG legends are implemented. The editor includes movable map text/legends, color controls, light/dark UI, pan/pinch/zoom, Focus map and an export page preview. JSON projects retain camera and metric metadata; IndexedDB recovery, New and bounded undo/redo support local editing.
+The Philippine local editor roadmap is implemented in the existing framework-free static app, with a pinned self-hosted SheetJS reader for XLSX. It includes historical boundaries at every level, nationwide/scoped barangay loading, reviewed statistics/categories, individual and bulk editing, visibility controls, publication styling, comparisons, local projects/recovery, and map/batch exports. The published editor deploys from `master`. Implementation status does not certify every browser/device, current legal geography, or full MapChart parity.
 
 Pinned overview and original ADM4 detail builds use native Node tools with checksums and explicit incomplete coverage. Full-package validation is read-only, and output publication stages files with rollback on failure. The original stack/tile proposals below remain future scaling options, not required dependencies. See [README.md](README.md) for current usage and [tools/README.md](tools/README.md) for the implemented pipeline.
 
+## Implementation Ledger — 2026-10-27
+
+| Roadmap area | Local status and limits |
+|---|---|
+| Manual categories and bulk tools | Implemented: up to 32 groups; paint, erase, eyedropper, multi-selection, rectangle/lasso, parent/filter selection and bulk assignment. Rectangle/lasso use feature bounds centers; the searchable list reaches small places. |
+| Visibility | Implemented: hide, isolate, restore selected and Show all. Settings persist without deleting statistics or assignments and apply to map/inset/batch output; temporary selections/tools are not persisted. |
+| Publication styling | Implemented: group patterns/order, 1–4-column legends, movable text/legend, ordinary labels, up to 24 space-limited small-place callouts and a repositionable inset using loaded geometry. |
+| Output | Implemented: PNG/JPEG/SVG, native Print/Save as PDF, page preview and 640–5,000 px dimensions. Cancellable ZIP batches cover up to 100 areas/128 MB, include source manifests and restore the working map on completion/failure/cancel. |
+| Reviewed import | Implemented: CSV/XLSX worksheet selection; exact code or exact name/parent matching; explicit ambiguity/duplicate choices; invalid-statistic exclusion and skipped-row acknowledgement before Apply. Blank and zero remain distinct. No fuzzy user-data joins. |
+| Data editing and comparison | Implemented: categorical overlays preserve statistics; searchable/paged linked table; explicit baseline/current columns and periods. Absolute/percentage changes require compatible units/coverage; percentage baselines must be positive. Raw metadata, labels and dormant manual values survive comparison on/off. |
+| Project workflows | Implemented: JSON, IndexedDB recovery, drafts, New and bounded Undo/Redo; drag/drop import/Open and reviewed compatible-project merging with explicit conflict preference and category-ID remapping. Current layout/camera/visibility are retained during merge. |
+| Classification | Implemented: equal intervals, quantiles, natural breaks (Jenks), continuous, highlight and custom thresholds. |
+| Newer reference pipeline | Implemented: source/hash-pinned XLSX reference ingestion, bounded isolated parsing, deterministic atomic outputs and exact-code reconciliation without altering geometry. Actual official Q3 2026 workbook ingestion is source-blocked by recorded HTTP 403/security verification; no newer rows/counts/crosswalks are fabricated. |
+| Catalog/accounts/stack | Optional product decisions, not completed scope: worldwide/historical/fantasy catalog, cloud accounts/sync/collaboration, desktop packaging and React/MapLibre/tile migration. |
+
+Import limits are 25 MB, 50,000 rows, 128 columns, 1 million cells, 2,000 characters per cell and a 15-second worker timeout; XLSX expansion is checked against 150 MB. SheetJS CE 0.20.3 mini is vendored under Apache-2.0 with its license/source/hash record. XLSX formulas are not evaluated. Undo/Redo remains bounded to 30 steps/16 MB, retaining one larger current state when necessary. See the README for controls and source caveats; verification evidence is reported separately from this implementation ledger.
+
 ## Goal
 
-Build a program for creating clean, infographic-style Philippine demographic maps like the reference image, with geography support down to the barangay level and place-name, statistic and custom labels. Rankings and callout typography remain future work.
+### MapChart benchmark — 2026-10-26
+
+[MapChart](https://www.mapchart.net/world.html) is the functional benchmark for quick manual maps: select geography, color places, label groups and export. Keep the current Philippine statistical workflow alongside that manual workflow. Worldwide coverage is a separate open product decision.
+
+The implementation followed this delivery order; all four local feature tranches are now implemented:
+
+1. Named Categories mode, direct assignment, group recoloring/renaming, truthful categorical legends, and project/recovery/undo support while preserving numeric data.
+2. Multi-selection, bulk assignment, erase/eyedropper, hide/show and custom isolation.
+3. Patterns, legend ordering/columns, insets/callouts and practical JPEG/PDF output.
+4. Reviewed name/parent matching, XLSX/categorical imports, linked data tables and period comparisons.
+
+Judge quality with the same manual-editing, import-review, export and recovery tasks. More features alone do not establish that our tool is better. The completed local editor scope does not establish global catalog parity or superiority; boundary currency and source limitations remain separate from editor functionality. Detailed comparison and acceptance criteria are recorded in the project's Obsidian notes.
+
+Build a program for creating clean, infographic-style Philippine demographic maps like the reference image, with geography support down to the barangay level and place-name, statistic and custom labels. Callout leader lines are implemented; rankings and richer editorial templates remain optional extensions.
 
 The core product is a local-first map design app where the user can:
 
 - Pick a Philippine geography level: country, region, province, city/municipality, or barangay.
-- Load a demographic dataset keyed by PSGC code; reviewed name-assisted matching for imported statistics remains future work.
+- Load statistics or categories from CSV/XLSX keyed by PSGC code or explicitly reviewed exact names with parent context.
 - Style the selected geography as a choropleth or highlighted map.
 - Export a polished static image for reports, social posts, or infographics.
 
@@ -81,9 +111,13 @@ Data caveat:
 
 The app should clearly record dataset version, source, and caveats. HDX/OCHA boundaries are public and practical, but the metadata describes them as indicative rather than official legal boundaries.
 
+The [official PSA release page](https://psa.gov.ph/classification/psgc) announces Q3 2026, published 12 October and describing the hierarchy as of 30 September 2026. Download attempts recorded on 26 October returned HTTP 403; an ordinary browser visit remained at security verification. The bundled reference status records this blocker. No Q3 workbook bytes, derived counts or newer hierarchy rows are included, and the 2023 geometry remains the active source. A later reference build must use verified-origin workbook bytes and an explicit SHA256 pin; a local checksum alone does not authenticate a publisher.
+
 ## Data Pipeline
 
 The implemented complete build is `npm run boundaries:full`; `npm run boundaries:check` verifies existing sources, outputs and exact detail geometry. The general custom-source importer writes isolated normalized GeoJSON, lookup, report and metadata; see [data/raw/README.md](data/raw/README.md). It does not rebuild the active country's full package.
+
+The newer-reference path is implemented separately in `tools/geography-reference.mjs`. When the official workbook is accessible, its hash-pinned build publishes `data/reference/status.json`, compact `snapshot.json`, complete `reconciliation.csv` and `reconciliation.md` atomically. It distinguishes exact-code agreement, name/level/encoded-parent discrepancies, missing historical geometry and identifiers absent from the newer reference. It proposes no fuzzy/name-based remapping and modifies neither geometry nor active/saved project joins. Failed builds preserve previous outputs. See [reference instructions](data/reference/README.md); the current bundled status is source-unavailable, not a completed current-hierarchy ingestion.
 
 The original future scaling pipeline is:
 
@@ -132,15 +166,16 @@ Outputs:
    - city/municipality
    - barangay
 4. Import data:
-   - CSV is implemented; XLSX remains future work
-   - required value column
-   - preferred join key: PSGC code
-   - fallback join: normalized name plus parent geography
+   - CSV or XLSX, with worksheet selection
+   - statistic column or category overlay mode
+   - preferred join key: exact PSGC code
+   - reviewed exact name plus parent context; resolve ambiguous names explicitly
 5. Review matches:
    - exact matches
-   - fuzzy matches
-   - unmatched rows
-   - duplicate names needing parent context
+   - unmatched/ambiguous rows and duplicate identifiers
+   - nonblank invalid statistics; blanks remain missing and zero is valid
+   - explicit first/last/exclude duplicate policy and skipped-row acknowledgement
+   - Apply only after review; retain existing map data until then
 6. Style map:
    - palette
    - bins or continuous scale
@@ -148,10 +183,15 @@ Outputs:
    - border color and thickness
    - background color or transparency
    - missing-data style
+   - categories, patterns, bulk assignment and hide/isolate/restore
+   - natural breaks, legend columns, callouts and inset
 7. Export:
    - PNG
-   - SVG or PDF if practical
+   - JPEG or SVG; native Print/Save as PDF
+   - cancellable selected-area ZIP with source manifest
    - project JSON
+
+Optional local steps include editing the linked table, comparing explicitly named reference periods, or reviewing and merging a compatible JSON project. Comparison uses current minus baseline, or `(current − baseline) / baseline × 100` for positive baselines. Missing/nonfinite pairs and zero/negative percentage baselines remain missing. Source rows, raw metric metadata, labels and manual values are retained; numeric overrides are ignored only while comparison is active. Confirm matching units, metric meaning and geographic/observation coverage before comparing.
 
 ## MVP Scope
 
@@ -166,25 +206,26 @@ The first useful version should include:
 - Static PNG export.
 - Saved project configuration.
 
-MVP non-goals:
+Original MVP non-goals (historical scope):
 
-- Callout leader lines.
+- Callout leader lines were excluded from the first MVP and have since been implemented.
 - Ranking badges.
 - Built-in demographic datasets beyond sample data.
 - Manual polygon editing.
 - Legal-boundary certification.
 
-## Remaining Features After MVP
+## Local Roadmap Completed After MVP
 
-The editor already provides labels, match review, movable legend/text presets, square/portrait/report-size exports, and equal-interval, quantile, continuous, highlight and custom-threshold color modes.
+The implementation ledger above is the current status. Labels, reviewed imports, movable legend/text presets, square/portrait/report exports and the original statistical color modes remain available alongside these completed additions:
 
-- Reviewed fuzzy matching for imported user data beyond normalized name plus parent context.
-- XLSX import.
-- Insets for small or island-heavy geographies.
-- Callout leader lines and richer editorial/export templates.
-- Batch export for multiple provinces or cities.
-- Natural-breaks classification.
-- Broader automated accessibility and export-image checks; a colorblind-safe palette is already available.
+- CSV/XLSX exact code/name/parent review, category overlays, linked table and explicit period comparisons.
+- Bulk selection/editing, erase/eyedropper and persistent visibility/isolation.
+- Patterned categories/order, multicolumn legends, insets and bounded callout leader lines.
+- JPEG, native Print/Save as PDF and cancellable selected-area ZIP exports.
+- Natural-breaks classification, drag/drop and reviewed project merging.
+- Hash-pinned reference/reconciliation tooling and a truthful official-source blocker/status UI.
+
+Remaining source-dependent work is retrieval and validation of the newer official workbook, followed by human review of its discrepancies; this is not an updated geometry package. Broader real-device/screen-reader/browser coverage, export-image quality checks and measured performance improvements continue as validation/maintenance. Fuzzy matching, ranking cards, reusable editorial templates, global catalog, cloud accounts and framework/tile migration are separate product decisions.
 
 ## Future Architecture Options
 
@@ -211,7 +252,7 @@ Proposed backend or CLI modules:
 
 ## Future Tile Rendering Strategy
 
-Current PNG/SVG export uses the SVG map and preserved geometry. Vector tiles and PDF export below are proposals.
+Current PNG/JPEG/SVG exports and native Print/Save as PDF use the SVG map and preserved geometry; selected-area ZIP export is implemented. The vector-tile-specific rendering/export path below is a future architecture proposal, not a missing requirement for the current local editor.
 
 Use vector tiles for normal interaction:
 
@@ -226,7 +267,7 @@ Use a dedicated export path:
 - Render at high pixel ratio.
 - Wait for all map tiles to load.
 - Export canvas to PNG.
-- Later, add SVG/PDF export through a separate geometry-to-SVG renderer if MapLibre canvas export is not enough.
+- If migrating to MapLibre, retain the implemented SVG/print workflow or design a separate geometry-to-SVG path when canvas export is insufficient.
 
 ## Performance Risks
 
@@ -237,7 +278,7 @@ Use a dedicated export path:
 
 Mitigations:
 
-- Use PMTiles/vector tiles.
+- Consider PMTiles/vector tiles only if profiling justifies replacing the existing bounded SVG/detail tiers.
 - Filter barangay rendering by selected parent geography where possible.
 - Require parent context for non-code joins.
 - Keep simplified geometry tiers.
@@ -264,6 +305,9 @@ Export validation:
 
 - Export transparent PNG.
 - Export solid-background PNG.
+- Verify JPEG flattening, SVG patterns and removal of editor selection markers.
+- Inspect native print/PDF output using explicit print settings.
+- Exercise ZIP batches, hidden/isolation behavior, source manifests, cancellation/failure and map/history restoration.
 - Export at social-post size.
 - Export at print-ish high resolution.
 
@@ -292,31 +336,39 @@ Export validation:
 
 ### Milestone 4: Data Join — Implemented
 
-- Add CSV import.
-- Join by PSGC code.
-- Display matched and unmatched records.
-- Apply values to choropleth fills.
+- CSV/XLSX review with exact code or exact name/parent joins, explicit ambiguity/duplicate handling and invalid-statistic exclusion.
+- Categorical overlays, linked editable table and preserved original accepted columns.
+- Period comparisons with explicit units/coverage expectations, missing/zero rules and preserved manual data/labels/metadata.
+- Review before applying; maintain local recovery and undoable edits.
 
-### Milestone 5: Export — Implemented for PNG/SVG and Project JSON
+### Milestone 5: Export — Implemented for Local Map and Batch Workflows
 
 - Add fixed-size export frame.
-- Export PNG.
+- Export PNG/JPEG/SVG and native Print/Save as PDF.
+- Cancellable selected-area ZIP with source manifest and map restoration.
 - Save and reload project JSON.
 
-### Milestone 6: Infographic Polish — Partly Implemented
+### Milestone 6: Local Infographic Polish — Implemented
 
 - Movable legend/map text, labels and layout presets are implemented.
-- Add inset support.
-- Add callouts.
-- Add ranking/card overlays later, after map rendering is reliable.
+- Patterned/reordered categories, 1–4-column legends, detail inset and bounded callouts are implemented.
+- Bulk painting/erase/eyedropper, rectangle/lasso/parent/filter selection and visibility controls are implemented.
+- Ranking/card overlays and reusable editorial templates are optional additions, outside this completed local feature scope.
+
+### Milestone 7: Project and Reference Workflows — Implemented; Newer Source Ingestion Blocked
+
+- Drag/drop and reviewed, compatible-project merge preserve current layout/camera/visibility and support Undo.
+- Pinned official-reference ingestion/reconciliation CLI, atomic outputs and source-status UI are implemented.
+- Actual Q3 2026 workbook retrieval is blocked by the recorded official HTTP 403/security verification; no fabricated hierarchy or implicit geometry update.
 
 ## Open Decisions
 
 - Whether a desktop package is useful beyond the current static web app.
-- Which additional export templates, insets and batch workflows are useful.
+- Whether a worldwide/historical/fantasy catalog or cloud accounts/sync/collaboration should be a separately scoped product.
+- Which reusable export templates or richer ranking/card/inset/batch variants are useful beyond the implemented controls.
 - Whether vector tiles justify a new rendering stack beyond the current bounded detail approach.
 - How to review future fuzzy matching without silently joining ambiguous places.
-- Whether PDF export is needed alongside the existing PNG/SVG outputs.
+- Whether a dedicated downloadable PDF renderer is useful beyond native Print/Save as PDF.
 
 ## Definition of Done for MVP
 
