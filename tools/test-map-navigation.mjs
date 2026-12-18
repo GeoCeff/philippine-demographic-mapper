@@ -108,6 +108,8 @@ const join = { valueByCode: new Map([["1", 10], ["2", 20]]), importedRowByCode: 
 state.boundarySource = "generated"; state.labelMode = "name"; state.showMapLegend = true; state.transparent = false; state.layoutSubtitle = "A subtitle";
 let fullRenders = 0;
 context.render = () => { fullRenders++; };
+// The side panel has its own tests; here only the map part of a selection matters.
+context.renderSelection = () => {}; context.renderWorkspace = () => {};
 context.renderMap(features, join);
 context.bindMapNavigation();
 const box = () => Array.from(vm.runInContext("mapViewBox", context));
@@ -670,13 +672,15 @@ emit(el.mapSvg, "pointerdown", { ...nationalEvent, pointerId: 80 });
 emit(el.mapSvg, "pointerup", { ...nationalEvent, pointerId: 80 });
 emit(el.mapSvg, "click", nationalEvent);
 assert.equal(state.selectedCode, nationalTarget.code, "a click on a shared batch path must select the place under the pointer");
-assert.equal(fullRenders, rendersBeforeNationalTap + 1);
+assert.equal(fullRenders, rendersBeforeNationalTap, "choosing a place must not redraw a nationwide map");
+assert.equal(el.mapSvg.querySelectorAll(".is-selected").length, 1);
 context.renderMap(largeFeatures, largeJoin);
 const largeScale = vm.runInContext("renderedScale", context);
 const selectedNational = el.mapSvg.querySelector(".is-selected");
 assert.equal(selectedNational?.dataset.code, nationalTarget.code, "a selected national place must retain its individual editing overlay");
 assert.equal(selectedNational.getAttribute("tabindex"), "0", "the selected overlay must stay keyboard reachable");
-assert.equal(batchCount() + el.mapSvg.querySelectorAll(".map-feature").length, largeFeatures.length, "the selected overlay must replace its batch record without losing or duplicating geometry");
+assert.equal(batchCount(), largeFeatures.length, "the batches must keep every place while the outline sits on top");
+assert.equal(el.mapSvg.querySelectorAll(".map-feature").length, 1);
 
 context.updateMapViewport([120, 120, 24, 14.4]);
 const firstZoomPaths = batches().map((path) => path.getAttribute("d")).join(" ");

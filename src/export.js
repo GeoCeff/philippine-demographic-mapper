@@ -3,7 +3,7 @@
 const PROJECT_STATE_KEYS = [
   "mapMode", "categoryGroups", "placeCategories", "hiddenCodes", "isolatedCodes", "isolationLevel",
   "legendColumns", "showInset", "insetCode", "insetPosition", "comparison", "importProvenance",
-  "builtInData", "rate", "symbol", "scopeId", "level", "boundarySource", "palette", "classification", "customThresholds", "bins",
+  "view3d", "view3dTurn", "view3dTilt", "view3dHeight", "landShadow", "designItems", "builtInData", "rate", "symbol", "scopeId", "level", "boundarySource", "palette", "classification", "customThresholds", "bins",
   "borderColor", "borderWidth", "missingColor", "highlightColor", "backgroundColor", "transparent",
   "exportWidth", "exportHeight", "layoutTitle", "layoutSubtitle", "sourceNote", "showLayoutText", "projectName",
   "importedRows", "columns", "keyColumn", "valueColumn", "labelColumn", "labelMode", "labelSize",
@@ -132,7 +132,7 @@ function serializeMapSvg() {
   exportSvg.querySelectorAll(".map-feature").forEach((node) => {
     node.removeAttribute("tabindex");
     node.removeAttribute("role");
-    for (const path of node.querySelectorAll?.("path") || []) { path.setAttribute("stroke", state.borderColor); path.setAttribute("stroke-width", borderWidth); }
+    for (const path of node.querySelectorAll?.("path") || []) { if (path.getAttribute("class") === "map-wall") continue; path.setAttribute("stroke", state.borderColor); path.setAttribute("stroke-width", borderWidth); }
   });
   exportSvg.querySelectorAll("[data-editor-only]").forEach((node) => node.remove());
   exportSvg.querySelectorAll("[data-layout-item]").forEach((node) => {
@@ -298,7 +298,11 @@ function validateProjectState(value) {
   if (Array.isArray(value.isolatedCodes) && LEVELS.some((level) => level.id === value.isolationLevel)) {
     loaded.isolatedCodes = [...new Set(value.isolatedCodes.filter(validPlaceCode))].slice(0, 50000); loaded.isolationLevel = value.isolationLevel;
   }
-  if (value.builtInData === "population") loaded.builtInData = "population";
+  if (value.builtInData === "population" || (typeof builtInDataset === "function" && typeof value.builtInData === "string" && builtInDataset(value.builtInData))) loaded.builtInData = value.builtInData;
+  if (["raised", "value"].includes(value.view3d)) loaded.view3d = value.view3d;
+  for (const [key, min, max] of [["view3dTurn", -60, 60], ["view3dTilt", 25, 80], ["view3dHeight", 0.2, 2.5]]) if (Number.isFinite(value[key])) loaded[key] = clamp(value[key], min, max);
+  if (typeof value.landShadow === "boolean") loaded.landShadow = value.landShadow;
+  if (typeof validateDesignItems === "function") loaded.designItems = validateDesignItems(value.designItems);
   if (["per1000", "perKm2"].includes(value.rate)) loaded.rate = value.rate;
   if (value.symbol === "bubbles") loaded.symbol = "bubbles";
   if (Number.isFinite(value.legendColumns)) loaded.legendColumns = clamp(Math.round(value.legendColumns), 1, 4);
@@ -346,7 +350,7 @@ function validateProjectState(value) {
   for (const [key, min, max] of [["legendScale", 0.6, 2], ["layoutTextScale", 0.5, 2], ["legendBackgroundOpacity", 0, 1]]) {
     if (typeof value[key] === "number" && Number.isFinite(value[key])) loaded[key] = clamp(value[key], min, max);
   }
-  for (const key of ["legend", "title", "subtitle", "source"]) {
+  for (const key of ["legend", "title", "subtitle", "source", ...loaded.designItems.map((item) => item.id)]) {
     const position = value.layoutPositions && Object.hasOwn(value.layoutPositions, key) ? value.layoutPositions[key] : null;
     if (position && typeof position === "object" && !Array.isArray(position) && Object.hasOwn(position, "x") && Object.hasOwn(position, "y") && Number.isFinite(position.x) && Number.isFinite(position.y)) {
       loaded.layoutPositions[key] = { x: clamp(position.x, 0, 1), y: clamp(position.y, 0, 1) };

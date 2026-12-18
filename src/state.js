@@ -17,6 +17,7 @@ const state = {
   comparison: { enabled: false, baselineColumn: "", currentColumn: "", method: "absolute", baselinePeriod: "", currentPeriod: "" },
   importProvenance: null,
   builtInData: "", rate: "none", symbol: "fill",
+  view3d: "flat", view3dTurn: -22, view3dTilt: 45, view3dHeight: 1, landShadow: false, designItems: [],
   scopeId: "PH",
   level: "province",
   boundarySource: "generated",
@@ -55,5 +56,5 @@ const state = {
   projectName: "Philippine map"
 };
 
-const layoutEditor = { enabled: false, selected: "legend" };
+const layoutEditor = { enabled: false, design: false, selected: "legend" };
 const el = {};

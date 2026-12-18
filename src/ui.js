@@ -7,10 +7,13 @@ const workspaceUi = {
 };
 // Each style sets looks only; data, places and text stay as they are.
 const PLAIN_STYLE = { palette: "density", customColors: [], borderColor: "#ffffff", borderWidth: 0.45, missingColor: "#d8ded7", backgroundColor: "#ffffff", transparent: false,
-  layoutTextColor: "#20231f", legendTextColor: "#20231f", legendBackgroundColor: "#ffffff", layoutTextScale: 1, legendScale: 1, exportWidth: 1600, exportHeight: 2000 };
+  layoutTextColor: "#20231f", legendTextColor: "#20231f", legendBackgroundColor: "#ffffff", legendBackgroundOpacity: 0.92, landShadow: false, layoutTextScale: 1, legendScale: 1, exportWidth: 1600, exportHeight: 2000 };
 const STYLE_TEMPLATES = {
   report: PLAIN_STYLE,
   slides: { ...PLAIN_STYLE, palette: "cividis", layoutTextScale: 1.4, legendScale: 1.4, exportWidth: 2400, exportHeight: 1800 },
+  poster: { ...PLAIN_STYLE, palette: "bay", borderColor: "#1b1d21", borderWidth: 0.3, missingColor: "#4a4e55", backgroundColor: "#24262b", layoutTextColor: "#f4f1ea", legendTextColor: "#f4f1ea", legendBackgroundColor: "#24262b", legendBackgroundOpacity: 0 },
+  sea: { ...PLAIN_STYLE, palette: "density", borderColor: "#5d6f78", borderWidth: 0.4, missingColor: "#f3f1e7", backgroundColor: "#d6e9f2", legendBackgroundOpacity: 0.6, landShadow: true },
+  infographic: { ...PLAIN_STYLE, palette: "emerald", missingColor: "#cfd8d4", backgroundColor: "#eef0ee", layoutTextColor: "#1d4f46", legendTextColor: "#1d4f46", legendBackgroundOpacity: 0, landShadow: true },
   print: { ...PLAIN_STYLE, palette: "monoInk", borderColor: "#404740", borderWidth: 0.6, missingColor: "#ffffff", layoutTextColor: "#000000", legendTextColor: "#000000" }
 };
 const workspaceBackgroundInert = new Map();
@@ -207,6 +210,7 @@ function bindWorkspaceEvents() {
   window.matchMedia("(max-width: 900px)").addEventListener("change", updateWorkspacePanel);
   bindCustomizationControls();
   if (typeof bindPresentationControls === "function") bindPresentationControls();
+  if (typeof bindLookControls === "function") bindLookControls();
   updateWorkspacePanel();
 }
 
@@ -353,12 +357,13 @@ function syncLayoutControls(forcePosition = false) {
   const enabled = layoutEditor.enabled;
   const id = layoutEditor.selected;
   const names = { legend: "legend", title: "title", subtitle: "subtitle", source: "source note" };
+  if (typeof isDesignItem === "function" && isDesignItem(id)) names[id] = designItemName(id);
   el.arrangeMapButton.setAttribute("aria-pressed", String(enabled));
   el.arrangeMapButton.textContent = enabled ? "Finish arranging" : "Arrange map";
   el.mapStage.dataset.layoutEdit = String(enabled);
   el.layoutEditStatus.hidden = !enabled;
-  el.layoutEditStatus.textContent = enabled ? `Drag legend or text. Arrow keys move the selected ${names[id]}; Shift moves farther. Escape finishes. Map panning is paused.` : "";
-  el.layoutItemSelect.value = id;
+  el.layoutEditStatus.textContent = enabled ? `Drag legend or text. Arrow keys move the selected ${names[id]}; Shift moves farther. Escape finishes.${layoutEditor.design ? "" : " Map panning is paused."}` : "";
+  if (names[id] && ["legend", "title", "subtitle", "source"].includes(id)) el.layoutItemSelect.value = id;
   const group = el.mapSvg.querySelector(`[data-layout-item="${id}"]`);
   const stored = state.layoutPositions?.[id];
   const x = group ? Number(group.dataset.layoutX) : stored?.x;
@@ -373,17 +378,18 @@ function syncLayoutControls(forcePosition = false) {
 }
 
 function setActivePanel(name, { open = true, focus = false } = {}) {
-  if (!["places", "data", "appearance", "export"].includes(name)) return;
+  if (!["places", "data", "appearance", "design", "export"].includes(name)) return;
   if (!workspaceUi.isOpen) workspaceUi.returnFocus = document.activeElement;
   if (name !== workspaceUi.activePanel && el.pagePreviewInput) {
     // Exports copy the visible frame, so the export panel shows the map at the page's own shape.
-    workspaceUi.pagePreview = el.pagePreviewInput.checked = name === "export";
+    workspaceUi.pagePreview = el.pagePreviewInput.checked = name === "export" || name === "design";
     updatePagePreview();
   }
   workspaceUi.activePanel = name;
   workspaceUi.editorOpen = false;
   workspaceUi.isOpen = open;
   updateWorkspacePanel();
+  if (typeof setDesignMode === "function") setDesignMode(name === "design");
   if (focus) el.controlsPanel.querySelector(`#panel-${name} input, #panel-${name} select, #panel-${name} button`)?.focus();
 }
 
@@ -425,7 +431,7 @@ function updateWorkspacePanel() {
   }
   el.panelBackdrop.hidden = !modal;
   el.placeEditor.hidden = !workspaceUi.editorOpen;
-  el.panelHeading.textContent = workspaceUi.editorOpen ? "Edit place" : ({ places: "Places", data: "Data", appearance: "Appearance", export: "Export" })[workspaceUi.activePanel];
+  el.panelHeading.textContent = workspaceUi.editorOpen ? "Edit place" : ({ places: "Places", data: "Data", appearance: "Style", design: "Design", export: "Export" })[workspaceUi.activePanel];
   document.querySelectorAll("[data-panel]").forEach((tab) => {
     const active = !workspaceUi.editorOpen && tab.dataset.panel === workspaceUi.activePanel;
     tab.setAttribute("aria-selected", String(active));
@@ -508,7 +514,7 @@ function renderWorkspace(join, features) {
   el.importReviewDetails.hidden = !state.columns.length;
   el.dataKindNotice.textContent = /illustrative|sample values/i.test(state.sourceNote)
     ? "Illustrative sample numbers, not population observations. Applied place edits take priority."
-    : state.builtInData ? "2024 Census of Population, Philippine Statistics Authority. Area is measured from the map's own shapes. Place edits take priority."
+    : state.builtInData && typeof builtInDataset === "function" ? statisticsFailed ? "The official numbers could not be loaded. Check your connection and choose them again." : `${builtInDataset()?.note || ""} Place edits take priority.`
     : state.columns.length ? "Statistics and optional annotations from your CSV. Applied place edits take priority; missing is not zero."
       : "Start with the built-in 2024 population, or add your own statistics. Missing is not zero.";
   el.thresholdsField.hidden = state.classification !== "custom";
@@ -543,6 +549,7 @@ function renderWorkspace(join, features) {
   syncLayoutControls();
   if (typeof syncMapEditingControls === "function") syncMapEditingControls(features);
   if (typeof syncPresentationControls === "function") syncPresentationControls(features, join);
+  if (typeof syncLookControls === "function") syncLookControls(features);
 }
 
 function updateBoundaryDetailStatus() {

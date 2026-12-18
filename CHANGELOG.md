@@ -4,6 +4,15 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### Design mode, 3D maps and more official numbers
+
+- Add a Design tab: text, shapes, pictures, big numbers, top-place lists and fact boxes that follow the data, with three starter layouts.
+- Add a 3D view for up to 2,000 places, either raised evenly or with height showing the number.
+- Add 2020 population, population change, and 2018, 2021 and 2023 poverty rates from PSA. Places whose area changed are left blank.
+- Add dark poster, blue sea and green infographic styles, a land shadow, and one-click coloring where neighbors differ.
+- Show quick facts for the map, and rank, share and precision for a chosen place.
+- Choosing a barangay on the nationwide map no longer redraws the map.
+
 ### Quieter hover and denser editor
 
 - Make dragging, wheel zoom and pinch smooth on large maps: the painted map moves as one layer and is redrawn sharply when the gesture ends. Zooming out no longer rebuilds shapes that are already drawn.

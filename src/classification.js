@@ -105,7 +105,7 @@ function buildScale(features, valueByCode) {
     labels: legendLabels(min, max, thresholds),
     colorForValue(value) {
       if (max === min) return colors[colors.length - 1];
-      const index = Math.min(colors.length - 1, Math.floor(((value - min) / (max - min)) * colors.length));
+      const index = clamp(Math.floor(((value - min) / (max - min)) * colors.length), 0, colors.length - 1);
       return colors[index];
     }
   };

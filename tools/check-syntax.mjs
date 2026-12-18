@@ -7,6 +7,7 @@ const files = [
   "tools/data-pipeline.mjs",
   "sw.js",
   "tools/build-places.mjs",
+  "tools/build-statistics.mjs",
   "tools/check-places.mjs",
   "tools/write-output-set.mjs",
   "tools/check-syntax.mjs",

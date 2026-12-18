@@ -158,7 +158,11 @@ function buildJoin() {
     mappedRowsByCode.set(code, item);
   });
 
-  if (state.builtInData === "population") for (const feature of byCode.values()) if (feature.population !== null && featureInScope(feature, scope)) valueByCode.set(feature.code, feature.population);
+  if (state.builtInData) for (const feature of byCode.values()) {
+    if (!featureInScope(feature, scope)) continue;
+    const value = state.builtInData === "population" ? feature.population : typeof builtInValue === "function" ? builtInValue(feature) : null;
+    if (Number.isFinite(value)) valueByCode.set(feature.code, value);
+  }
 
   let manualCount = 0;
   for (const [code, override] of Object.entries(state.placeOverrides || {})) {

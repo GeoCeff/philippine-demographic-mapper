@@ -180,7 +180,7 @@ function placeDetailsMarkup(feature, value, join) {
   const rawValue = String(row?.[state.valueColumn] ?? "").trim();
   const statistic = statisticHeading();
   const hasValue = Number.isFinite(value);
-  const source = comparing && typeof comparisonDescription === "function" ? comparisonDescription(row) : manual ? "Manual entry" : row ? `Imported column: ${state.valueColumn}` : hasValue && state.builtInData === "population" ? "2024 Census of Population, Philippine Statistics Authority" : hasValue ? "Mapped statistic" : "No statistic has been added. Missing does not mean zero.";
+  const source = comparing && typeof comparisonDescription === "function" ? comparisonDescription(row) : manual ? "Manual entry" : row ? `Imported column: ${state.valueColumn}` : hasValue && typeof builtInDataset === "function" && builtInDataset() ? builtInDataset().note : hasValue ? "Mapped statistic" : "No statistic has been added. Missing does not mean zero.";
   const reason = hasValue ? "" : comparing ? (typeof getImportedValueIssue === "function" ? getImportedValueIssue(row) : "Baseline or current value is unavailable.") : manual
     ? String(state.placeOverrides[feature.code].value).trim() ? "The manual statistic is not a valid number." : "Cleared manually. Any CSV value is overridden."
     : row ? rawValue ? `The CSV entry “${rawValue}” is not a valid number.` : "The statistic cell in the CSV is blank."
@@ -198,6 +198,7 @@ function placeDetailsMarkup(feature, value, join) {
     ${state.mapMode === "categories" ? `<dl class="place-facts"><div><dt>Category</dt><dd><strong>${escapeHtml(categoryForPlace(feature.code)?.name || "Unassigned")}</strong></dd></div></dl>` : ""}
     <dl class="place-facts place-statistic"><div><dt>${escapeHtml(statistic)}</dt><dd><strong>${hasValue ? formatNumber(value) : "No statistic available"}</strong></dd></div></dl>
     ${Number.isFinite(feature.population) && state.builtInData !== "population" ? `<dl class="place-facts"><div><dt>2024 population</dt><dd>${feature.population.toLocaleString("en-US")}</dd></div></dl>` : ""}
+    ${typeof placeProfile === "function" && state.mapMode !== "categories" ? `<dl class="place-facts">${placeProfile(feature, value).map(([label, text]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(text)}</dd></div>`).join("")}</dl>` : ""}
     <p class="place-data-source">${escapeHtml(source)}</p>
     ${reason ? `<p class="place-value-help">${escapeHtml(reason)}</p>` : ""}
     ${row && !manual && /illustrative|sample values|sample statistics/i.test(state.sourceNote) ? '<p class="place-value-help">Illustrative sample statistic, not a demographic observation.</p>' : ""}

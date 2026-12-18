@@ -323,17 +323,6 @@ function bindEvents() {
   el.projectInput.addEventListener("change", loadProject);
 }
 
-// The 2024 census comes with the map itself, so it follows every area and map level.
-async function showPopulation(rate) {
-  if (!await confirmDataReplacement()) return;
-  const name = rate === "none" ? "Population" : "Population density";
-  Object.assign(state, { builtInData: "population", rate, importedRows: [], columns: [], keyColumn: "psgc_code", valueColumn: "value", labelColumn: "", placeOverrides: {}, selectedCode: null, importProvenance: null,
-    mapMode: "statistics", boundarySource: "generated", classification: "quantile", symbol: rate === "none" ? "bubbles" : "fill", statisticLabel: name, metricUnit: "people", metricPeriod: "2024 census", metricSource: "Philippine Statistics Authority", numberPrecision: "0",
-    layoutTitle: `${name}, 2024`, projectName: `${name} 2024`, sourceNote: PROJECT_STATE_DEFAULTS.sourceNote, comparison: { ...state.comparison, enabled: false } });
-  resetWorkspaceEdits();
-  render();
-}
-
 function parseImportedCsv(text, overrides = {}) {
   const parsed = parseCsv(text);
   Object.assign(state, overrides);
@@ -360,10 +349,13 @@ function render() {
     state.level = scope.preferredLevel;
   }
   maybeLoadGeneratedBarangaysForScope();
+  if (typeof ensureBuiltInStatistics === "function") ensureBuiltInStatistics();
   const scopedFeatures = getVisibleFeatures(), join = buildJoin();
   const features = typeof filterVisibleMapFeatures === "function" ? filterVisibleMapFeatures(scopedFeatures) : scopedFeatures;
   syncControls(join, scopedFeatures);
-  renderMap(features, join, scopedFeatures);
+  const raised = typeof build3dFeatures === "function" ? build3dFeatures(scopedFeatures, join) : scopedFeatures;
+  if (raised === scopedFeatures) renderMap(features, join, scopedFeatures);
+  else { const visible = new Set(features.map((feature) => feature.code)); renderMap(raised.filter((feature) => visible.has(feature.code)), join, raised); }
   renderSelection(join, scopedFeatures);
   renderMatchSummary(join);
   renderReviewTable(join);
@@ -404,9 +396,9 @@ function syncControls(join = buildJoin(), visibleFeatures = getVisibleFeatures()
   el.paletteSelect.value = state.palette;
   el.classificationSelect.value = state.classification;
   el.rateSelect.value = state.rate;
-  el.rateSelect.disabled = state.boundarySource !== "generated" || Boolean(state.comparison?.enabled);
+  el.rateSelect.disabled = state.boundarySource !== "generated" || Boolean(state.comparison?.enabled) || (typeof builtInDataset === "function" && Boolean(builtInDataset()) && !builtInDataset().count);
   el.symbolSelect.value = state.symbol;
-  const isTotal = state.rate === "none" && !state.comparison?.enabled && state.symbol === "fill" && join.valueByCode.size > 1 && /population|people|count|number|total|household|case|student|enrol|voter/i.test(state.statisticLabel);
+  const isTotal = !(typeof builtInDataset === "function" && builtInDataset() && !builtInDataset().count) && state.rate === "none" && !state.comparison?.enabled && state.symbol === "fill" && join.valueByCode.size > 1 && /population|people|count|number|total|household|case|student|enrol|voter/i.test(state.statisticLabel);
   const unrated = state.rate === "none" ? 0 : join.rawValueByCode.size - join.valueByCode.size;
   el.rateNotice.textContent = isTotal ? "These look like totals. Places with more people stand out just for being bigger. A rate or bubbles usually compares places more fairly."
     : unrated ? `${unrated.toLocaleString()} places have no reliable ${state.rate === "perKm2" ? "area" : "population"}, so no rate is shown for them.` : "";
@@ -617,6 +609,10 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
   const geography = createSvgElement("g", { class: "map-geography", "clip-path": "url(#map-viewport-clip)" });
   el.mapSvg.appendChild(geography);
 
+  if (state.landShadow && state.view3d === "flat" && visibleFeatures.length <= 3000) {
+    const offset = Math.min(contentViewBox[2], contentViewBox[3]) * 0.011;
+    geography.appendChild(createSvgElement("path", { class: "map-land-shadow", d: visibleFeatures.map((feature) => mapGeometryPath(feature, true)).join(" "), fill: mixHex(state.backgroundColor, "#101418", 0.45), transform: `translate(${offset * 0.7} ${offset})`, "pointer-events": "none" }));
+  }
   if (state.boundarySource !== "generated") {
     geography.appendChild(createSvgElement("path", { d: visibleFeatures.map(pathFromFeature).join(" "),
       fill: "rgba(32, 35, 31, 0.08)", "fill-rule": "evenodd", transform: "translate(7 9)" }));
@@ -626,7 +622,7 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
   renderedBorderWidth = borderWidthFor(visibleFeatures, viewBox, rect.width || 900);
   const tabStop = Math.max(0, visibleFeatures.findIndex((feature) => feature.code === state.selectedCode));
   if (mapSpatialIndex) renderBatchedGeography(geography);
-  else visibleFeatures.forEach((feature, record) => {
+  else (visibleFeatures[0]?.parts ? raisedParts(visibleFeatures) : visibleFeatures.map((feature, record) => ({ feature, record }))).forEach(({ feature, record, part }) => {
     const featureValue = join.valueByCode.get(feature.code);
     const selected = state.selectedCode === feature.code;
     const group = createSvgElement("g", {
@@ -638,9 +634,15 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
       "aria-label": `${feature.name}, ${placeTypeLabel(feature)}, ${/^\d{10}$/.test(feature.code) && feature.matchStatus !== "unmatched" ? "PSGC code" : "Source identifier"} ${feature.code}. ${state.mapMode === "categories" ? `Category: ${categoryForPlace(feature.code)?.name || "Unassigned"}. ` : ""}Press Enter ${workspaceUi.categoryPaint ? "to paint with the active category" : "for details and editing"}.`
     });
 
+    const fill = getFeatureFill(feature, featureValue, scale);
+    if (part) {
+      // Only a place's largest island takes keyboard focus; the others stay clickable.
+      if (!part.main) { for (const key of ["tabindex", "role", "aria-label"]) group.removeAttribute(key); group.setAttribute("aria-hidden", "true"); }
+      if (part.walls) group.appendChild(createSvgElement("path", { class: "map-wall", d: part.walls, fill: wallColor(feature, fill) }));
+    }
     const path = createSvgElement("path", {
-      d: mapGeometryPath(feature),
-      fill: getFeatureFill(feature, featureValue, scale),
+      d: part ? part.rings.map(pathFromPolygon).join(" ") : mapGeometryPath(feature),
+      fill,
       "fill-rule": "evenodd",
       stroke: selected ? state.highlightColor : state.borderColor,
       "stroke-width": selected ? renderedBorderWidth + 1.4 : renderedBorderWidth,
@@ -683,7 +685,7 @@ function renderBatchedGeography(geography = el.mapSvg.querySelector(".map-geogra
   const batches = new Map(), selected = [];
   renderedBatchOrder = new Map();
   for (const item of items.sort((a, b) => a.record - b.record)) {
-    if (item.feature.code === state.selectedCode) { selected.push(item); continue; }
+    if (item.feature.code === state.selectedCode) selected.push(item);
     const color = getFeatureFill(item.feature, renderedValues.get(item.feature.code), renderedScale);
     if (!batches.has(color)) batches.set(color, []);
     batches.get(color).push(item.feature);
@@ -695,12 +697,25 @@ function renderBatchedGeography(geography = el.mapSvg.querySelector(".map-geogra
     stroke: state.borderColor, "stroke-width": renderedBorderWidth, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke", "data-feature-count": features.length
     }));
   }
-  for (const { feature, record } of selected) {
+  for (const { feature, record } of selected) geography.appendChild(selectedOverlay(feature, record));
+  if (typeof appendMapEditingSelection === "function") appendMapEditingSelection(geography, renderedFeatures);
+}
+
+function selectedOverlay(feature, record) {
     const group = createSvgElement("g", { class: "map-feature is-selected", "data-code": feature.code, "data-record": record, tabindex: 0, role: "button", "aria-label": `${feature.name}. Press Enter for details and editing.` });
     group.appendChild(createSvgElement("path", { d: mapGeometryPath(feature), fill: getFeatureFill(feature, renderedValues.get(feature.code), renderedScale), "fill-rule": "evenodd", stroke: state.highlightColor, "stroke-width": renderedBorderWidth + 1.4, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
-    geography.appendChild(group);
-  }
-  if (typeof appendMapEditingSelection === "function") appendMapEditingSelection(geography, renderedFeatures);
+    return group;
+}
+
+// Choosing a place on the nationwide barangay map changes one outline and the side panel; its 42,000 shapes stay as they are.
+function renderSelectedPlace() {
+  const geography = el.mapSvg.querySelector(".map-geography");
+  if (!mapSpatialIndex || !renderedJoin || !geography || state.labelMode !== "none") { render(); return; }
+  geography.querySelectorAll(".is-selected").forEach((node) => node.remove());
+  renderedFeatures.forEach((feature, record) => { if (feature.code === state.selectedCode) geography.appendChild(selectedOverlay(feature, record)); });
+  const features = getVisibleFeatures();
+  renderSelection(renderedJoin, features);
+  renderWorkspace(renderedJoin, features);
 }
 
 function mapFeatureFromEvent(event) {
@@ -863,7 +878,7 @@ function addLayoutItem(id, group, viewBox, target, fallback, defaultPosition) {
   positionLayoutItem(group, state.layoutPositions[id] || defaultPosition);
   if (layoutEditor.enabled) {
     group.setAttribute("tabindex", "0"); group.setAttribute("role", "button");
-    group.setAttribute("aria-label", `Move ${id === "source" ? "source note" : id}. Arrow keys move; Shift moves farther.`);
+    group.setAttribute("aria-label", `Move ${id === "source" ? "source note" : typeof designItemName === "function" ? designItemName(id) : id}. Arrow keys move; Shift moves farther.`);
     group.appendChild(createSvgElement("rect", { "data-editor-only": "true", class: "layout-edit-outline", x: box.x, y: box.y, width: box.width, height: box.height, fill: "transparent", stroke: "#2563b0", "stroke-width": 1.5 * layoutUnitsPerPixel(viewBox) / fit, "stroke-dasharray": `${4 * layoutUnitsPerPixel(viewBox) / fit} ${3 * layoutUnitsPerPixel(viewBox) / fit}` }));
   }
 }
@@ -881,13 +896,15 @@ function positionLayoutItem(group, position) {
 }
 
 function selectLayoutItem(id) {
-  if (!["legend", "title", "subtitle", "source"].includes(id)) return;
+  if (!["legend", "title", "subtitle", "source"].includes(id) && !(typeof isDesignItem === "function" && isDesignItem(id))) return;
   layoutEditor.selected = id;
   el.mapSvg.querySelectorAll("[data-layout-item]").forEach((group) => group.classList.toggle("is-layout-selected", group.getAttribute("data-layout-item") === id));
   syncLayoutControls();
+  if (typeof syncDesignControls === "function") syncDesignControls(true);
 }
 
 function setLayoutEditMode(enabled) {
+  layoutEditor.design = false;
   if (enabled && typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect") setMapEditingTool("inspect");
   if (enabled && workspaceUi.categoryPaint) setCategoryPaint(false);
   cancelMapGesture?.();
@@ -956,6 +973,7 @@ function renderNavigationLayout(focusedItem = document.activeElement?.closest?.(
   if (state.showLayoutText) renderLayoutText(mapViewBox, layout);
   renderMapLegend(renderedScale || buildScale(renderedFeatures, renderedValues), renderedFeatures, renderedJoin, mapViewBox, layout);
   if (typeof renderMapInset === "function") renderMapInset(mapViewBox, layout, renderedJoin);
+  if (typeof renderDesignItems === "function") renderDesignItems(mapViewBox, layout);
   el.mapSvg.classList.toggle("is-arranging", layoutEditor.enabled);
   if (layoutEditor.enabled && focusedItem) el.mapSvg.querySelector(`[data-layout-item="${focusedItem}"]`)?.focus?.();
 }
@@ -963,7 +981,7 @@ function renderNavigationLayout(focusedItem = document.activeElement?.closest?.(
 // Repainting thousands of shapes per frame is the slow part of a gesture. While one is active, large maps
 // keep the painted geography and only move its layer; settleMapViewport then repaints it sharply in place.
 function moveMapViewport(box) {
-  const geography = renderedFeatures.length > 500 ? el.mapSvg.querySelector(".map-geography") : null;
+  const geography = renderedFeatures.length > 500 || renderedFeatures[0]?.parts ? el.mapSvg.querySelector(".map-geography") : null;
   if (!geography) { updateMapViewport(box); return; }
   if (!mapPaintedViewBox) {
     mapPaintedViewBox = mapViewBox;
@@ -1045,6 +1063,7 @@ function focusNeighbor(group, key) {
   const origin = center(renderedFeatures[Number(group.dataset.record)]), horizontal = key === "ArrowLeft" || key === "ArrowRight", sign = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
   let best = null, bestDistance = Infinity;
   for (const node of el.mapSvg.querySelectorAll(".map-feature")) {
+    if (!node.getAttribute("role")) continue;
     const point = center(renderedFeatures[Number(node.dataset.record)]), dx = point.x - origin.x, dy = point.y - origin.y;
     const ahead = sign * (horizontal ? dx : dy), aside = Math.abs(horizontal ? dy : dx), distance = ahead + aside * 2;
     if (ahead > 0 && aside <= ahead * 2 && distance < bestDistance) { best = node; bestDistance = distance; }
@@ -1114,7 +1133,7 @@ function bindMapNavigation() {
     }
     state.selectedCode = feature.code === state.selectedCode && workspaceUi.editorOpen ? null : feature.code;
     workspaceUi.observedSelection = null;
-    render();
+    renderSelectedPlace();
   };
   el.mapSvg.addEventListener("click", select);
   el.mapSvg.addEventListener("keydown", (event) => {
@@ -1156,7 +1175,7 @@ function bindMapNavigation() {
     }
     if (event.isPrimary === false || drag || pinch) return;
     event.preventDefault();
-    if (layoutEditor.enabled) {
+    if (layoutEditor.enabled && (item || !layoutEditor.design)) {
       if (!item) return;
       const layoutId = item.getAttribute("data-layout-item");
       selectLayoutItem(layoutId); item.focus?.();

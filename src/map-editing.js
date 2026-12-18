@@ -198,7 +198,8 @@ function selectionPolygonContains(point, polygon) {
 function selectPlacesInPolygon(polygon) {
   const minX = Math.min(...polygon.map((point) => point.x)), maxX = Math.max(...polygon.map((point) => point.x));
   const minY = Math.min(...polygon.map((point) => point.y)), maxY = Math.max(...polygon.map((point) => point.y));
-  return filterVisibleMapFeatures(getVisibleFeatures()).filter((feature) => {
+  // On a tilted map, places are picked where they are drawn.
+  return (typeof renderedFeatures !== "undefined" && renderedFeatures[0]?.parts ? renderedFeatures : filterVisibleMapFeatures(getVisibleFeatures())).filter((feature) => {
     const bounds = cachedFeatureGeometry(feature).bounds, point = { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 };
     return point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY && selectionPolygonContains(point, polygon);
   }).map((feature) => feature.code);
