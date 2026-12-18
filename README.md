@@ -152,7 +152,7 @@ This general importer produces reconciliation outputs; it does not rebuild the a
 - `assets/fonts/`: self-hosted fonts and their license notices.
 - `assets/vendor/`: pinned SheetJS CE 0.20.3 mini, Apache-2.0 license and source/hash record.
 - `docs/images/`: screenshots using public census data.
-- `.github/workflows/pages.yml`: tests, complete pinned build and GitHub Pages deployment on `master`.
+- `.github/workflows/pages.yml`: tests, complete pinned build and GitHub Pages deployment on `main`.
 
 ## Next work
 
