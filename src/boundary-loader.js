@@ -1,10 +1,11 @@
 "use strict";
 
-const GENERATED_BOUNDARY_URL = "data/generated/admin_boundaries.normalized.geojson";
+const GENERATED_BOUNDARY_URL = "data/generated/admin.json";
 const GENERATED_METADATA_URL = "data/source_metadata.json";
 let generatedAdminFeatures = [];
 let generatedScopes = [];
 let generatedBarangayPaths = null;
+let generatedMissingShapes = new Map();
 const generatedBarangayDetails = new Map();
 const generatedBarangayDetailStatus = new Map();
 const generatedBarangayDetailProgress = new Map();
@@ -53,22 +54,26 @@ async function loadGeneratedBoundaryFeatures() {
         for (const type of ["region", "province", "city"]) {
           for (const descriptor of index.scopes?.[type] || []) entries.push([`${type}:${descriptor.code}`, descriptor]);
         }
+        const cityDetails = new Map((index.scopes?.city || []).map((entry) => [entry.code, entry.detail]));
         for (const [key, descriptor] of entries) {
-          if (descriptor && /^barangays\/(?:national\.geojson|(?:region|province|city)\/[A-Za-z0-9_-]+\.geojson)$/.test(descriptor.path)) paths.set(key, descriptor.path);
-          if (descriptor?.detail) details.set(key, descriptor.detail);
+          if (descriptor && /^barangays\/(?:national|region\/\d{10})\.json$/.test(descriptor.path)) paths.set(key, descriptor.path);
+          const chunks = Array.isArray(descriptor?.cities) ? descriptor.cities.map((code) => cityDetails.get(code)).filter(Boolean) : null;
+          const detail = chunks ? { paths: chunks, features: chunks.reduce((total, item) => total + item.features, 0) } : descriptor?.detail;
+          if (detail) details.set(key, detail);
         }
+        generatedMissingShapes = new Map((index.missing || []).map((place) => [String(place.psgc_code), String(place.name)]));
       }
     } catch { /* Admin maps remain usable without the optional full barangay package. */ }
     if (version !== boundaryLoadVersion) return;
     generatedBarangayPaths = paths;
     for (const [key, detail] of details) generatedBarangayDetails.set(key, detail);
     state.generatedBoundaryStatus = "ready";
-    state.generatedBoundaryMessage = `${generatedAdminFeatures.length} boundary records loaded.`;
+    state.generatedBoundaryMessage = `${generatedAdminFeatures.length.toLocaleString()} regions, provinces, cities and municipalities loaded.`;
   } catch (error) {
     if (version !== boundaryLoadVersion || signal.aborted) return;
     generatedAdminFeatures = [];
     state.generatedBoundaryStatus = "error";
-    state.generatedBoundaryMessage = `Real boundaries unavailable (${error.message}). Run npm run boundaries:barangays, then reload.`;
+    state.generatedBoundaryMessage = `Real boundaries unavailable (${error.message}). Check your connection, then retry. On a local copy, run npm run places:build first.`;
   }
 }
 
@@ -98,7 +103,7 @@ function buildBoundaryScopes(features) {
 function getBoundarySourceLabel() {
   if (state.boundarySource !== "generated") return "Simplified demonstration shapes";
   if (state.generatedBoundaryStatus !== "ready") return "Real boundaries unavailable";
-  return `PSA / NAMRIA · ${state.boundaryMetadata.snapshot || "dated snapshot"}`;
+  return `PSA / NAMRIA · ${state.boundaryMetadata.snapshot || "dated place list"}`;
 }
 
 function barangayScopeKey(scope = getScope()) { return scope.type === "country" ? "country:PH" : `${scope.type}:${scope.code}`; }
@@ -108,15 +113,15 @@ function maybeLoadGeneratedBarangaysForScope() {
   const scope = getScope(), key = barangayScopeKey(scope);
   if (generatedBarangayFeaturesByScope.has(key)) {
     const features = generatedBarangayFeaturesByScope.get(key);
-    state.generatedBarangayMessage = `${scope.name}: ${new Set(features.map((feature) => feature.code)).size.toLocaleString()} distinct mapped codes (${features.length.toLocaleString()} geometry records).`;
+    state.generatedBarangayMessage = `${scope.name}: ${features.length.toLocaleString()} ${features.length === 1 ? "barangay" : "barangays"}.`;
     return;
   }
   if (loadingBarangayScopes.has(key)) { state.generatedBarangayMessage = `Loading ${scope.name} barangays…`; return; }
   if (failedBarangayScopes.has(key)) { state.generatedBarangayMessage = `Barangay geometry unavailable for ${scope.name}. Retry boundary loading to try again.`; return; }
-  const path = generatedBarangayPaths ? generatedBarangayPaths.get(key) : `barangays/${scope.type === "country" ? "national.geojson" : `${scope.type}/${encodeURIComponent(scope.code)}.geojson`}`;
+  const path = generatedBarangayPaths?.get(key);
   if (!path) {
     failedBarangayScopes.add(key);
-    state.generatedBarangayMessage = `No indexed barangay geometry for ${scope.name}. Build the full boundary package to add available scopes.`;
+    state.generatedBarangayMessage = `No indexed barangay geometry for ${scope.name}. Retry, or choose a wider area.`;
     return;
   }
   loadingBarangayScopes.add(key);
@@ -141,7 +146,8 @@ function maybeLoadGeneratedBarangaysForScope() {
   }) : overview())
     .then((collection) => {
       if (version !== boundaryLoadVersion || signal.aborted) return;
-      const features = geoJsonToAdminFeatures(collection);
+      // Provinces and cities share their region's overview file.
+      const features = geoJsonToAdminFeatures(collection).filter((feature) => featureInScope(feature, scope));
       generatedBarangayFeaturesByScope.set(key, features);
       // ponytail: retain three chunks; switch to tiles if larger boundary sources outgrow SVG.
       while (generatedBarangayFeaturesByScope.size > 3) {
@@ -149,12 +155,12 @@ function maybeLoadGeneratedBarangaysForScope() {
         generatedBarangayFeaturesByScope.delete(expired);
         generatedBarangayDetailStatus.delete(expired);
       }
-      if (key === barangayScopeKey()) state.generatedBarangayMessage = `${new Set(features.map((feature) => feature.code)).size.toLocaleString()} distinct mapped codes (${features.length.toLocaleString()} geometry records).`;
+      if (key === barangayScopeKey()) state.generatedBarangayMessage = `${features.length.toLocaleString()} ${features.length === 1 ? "barangay" : "barangays"}.`;
     })
     .catch((error) => {
       if (version !== boundaryLoadVersion || signal.aborted) return;
       failedBarangayScopes.add(key);
-      if (key === barangayScopeKey()) state.generatedBarangayMessage = `Barangays unavailable for ${scope.name}: ${error.message}. Rebuild boundaries or retry.`;
+      if (key === barangayScopeKey()) state.generatedBarangayMessage = `Barangays unavailable for ${scope.name}: ${error.message}. Retry.`;
     })
     .finally(() => { if (version === boundaryLoadVersion) { loadingBarangayScopes.delete(key); barangayScopeControllers.delete(key); generatedBarangayDetailProgress.delete(key); render(); } });
 }
@@ -169,11 +175,12 @@ async function loadGeneratedBoundaryMetadata(version = boundaryLoadVersion, sign
     if (version !== boundaryLoadVersion || signal?.aborted) return;
     state.boundaryMetadata = { releaseTag: release.release_tag || "", snapshot: release.snapshot || "",
       namriaVersion: release.namria_version || "", adminFeatures: release.admin_features || "",
-      barangayFeatures: release.barangay_features || "", detailSource: release.detail?.provenance_url || "", detailVersion: release.detail?.source_version || "", caveat: release.caveat || metadata.caveat || "" };
+      barangayFeatures: release.barangay_features || "", caveat: release.caveat || metadata.caveat || "" };
   } catch { if (version === boundaryLoadVersion && !signal?.aborted) state.boundaryMetadata = {}; }
 }
 
 function geoJsonToAdminFeatures(collection) {
+  if (collection?.type === "Topology") collection = { type: "FeatureCollection", features: topologyFeatures(collection) };
   if (!collection || collection.type !== "FeatureCollection" || !Array.isArray(collection.features)) throw new Error("Expected a GeoJSON FeatureCollection");
   const recordsByCode = new Map(generatedAdminFeatures.map((feature) => [feature.code, { name: feature.name }]));
   for (const feature of collection.features) {
@@ -191,7 +198,8 @@ function geoJsonToAdminFeatures(collection) {
       cityName: String(properties.city_municipality_name || boundaryParentName(recordsByCode, cityCode, level === "city" ? name : "")),
       barangayCode: String(properties.barangay_code || ""), barangayName: level === "barangay" ? name : "",
       sourceVersion: String(properties.source_version || ""), sourceMode: "generated",
-      adminType: String(properties.admin_type || ""), matchStatus: String(properties.match_status || ""),
+      adminType: String(properties.admin_type || ""), independent: properties.independent === true, approximateShape: Boolean(properties.shape),
+      population: Number.isFinite(properties.population) ? properties.population : null, areaKm2: properties.area_km2 > 0 ? properties.area_km2 : null,
       polygonGroups, polygons: polygonGroups.flat() };
   }).filter((feature) => feature.code && feature.polygons.length);
 }

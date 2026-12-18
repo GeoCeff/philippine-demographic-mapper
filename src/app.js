@@ -15,7 +15,7 @@ let renderedFeatures = [];
 let renderedValues = new Map();
 let renderedJoin = null;
 let renderedScale = null, mapSpatialIndex = null, batchedViewport = null;
-let renderedBatchOrder = new Map();
+let renderedBatchOrder = new Map(), renderedBorderWidth = 0;
 
 async function init() {
   cacheElements();
@@ -44,7 +44,7 @@ function cacheElements() {
     "csvInput",
     "loadRegionSample",
     "loadProvinceSample",
-    "loadBarangaySample",
+    "loadBarangaySample", "loadPopulationButton", "loadDensityButton", "rateSelect", "rateNotice", "symbolSelect",
     "keyColumnSelect",
     "valueColumnSelect",
     "matchSummary",
@@ -186,6 +186,10 @@ function bindEvents() {
     state.sourceNote = `Illustrative values, not demographic observations. PSA / NAMRIA boundaries: ${state.boundaryMetadata.snapshot || "sample"}.`;
     render();
   });
+  el.loadPopulationButton.addEventListener("click", () => showPopulation("none"));
+  el.loadDensityButton.addEventListener("click", () => showPopulation("perKm2"));
+  el.rateSelect.addEventListener("change", () => { state.rate = el.rateSelect.value; if (state.rate !== "none" && state.numberPrecision === "auto") state.numberPrecision = "1"; render(); });
+  el.symbolSelect.addEventListener("change", () => { state.symbol = el.symbolSelect.value; render(); });
   el.downloadTemplateButton.addEventListener("click", () => {
     const features = [...new Map(getVisibleFeatures().map((feature) => [feature.code, feature])).values()];
     const rows = features.map((feature) => ({ psgc_code: feature.code, name: feature.name, value: "", label: "" }));
@@ -318,12 +322,24 @@ function bindEvents() {
   el.projectInput.addEventListener("change", loadProject);
 }
 
+// The 2024 census comes with the map itself, so it follows every area and map level.
+async function showPopulation(rate) {
+  if (!await confirmDataReplacement()) return;
+  const name = rate === "none" ? "Population" : "Population density";
+  Object.assign(state, { builtInData: "population", rate, importedRows: [], columns: [], keyColumn: "psgc_code", valueColumn: "value", labelColumn: "", placeOverrides: {}, selectedCode: null, importProvenance: null,
+    mapMode: "statistics", boundarySource: "generated", classification: "quantile", symbol: rate === "none" ? "bubbles" : "fill", statisticLabel: name, metricUnit: "people", metricPeriod: "2024 census", metricSource: "Philippine Statistics Authority", numberPrecision: "0",
+    layoutTitle: `${name}, 2024`, projectName: `${name} 2024`, sourceNote: PROJECT_STATE_DEFAULTS.sourceNote, comparison: { ...state.comparison, enabled: false } });
+  resetWorkspaceEdits();
+  render();
+}
+
 function parseImportedCsv(text, overrides = {}) {
   const parsed = parseCsv(text);
   Object.assign(state, overrides);
   if (overrides.projectName) {
     state.layoutTitle = overrides.projectName;
   }
+  state.builtInData = ""; state.rate = "none";
   state.importedRows = parsed.rows;
   state.columns = parsed.columns;
   state.keyColumn = chooseColumn(parsed.columns, ["psgc_code", "psgc", "code"], parsed.columns[0] || "psgc_code");
@@ -386,6 +402,13 @@ function syncControls(join = buildJoin(), visibleFeatures = getVisibleFeatures()
 
   el.paletteSelect.value = state.palette;
   el.classificationSelect.value = state.classification;
+  el.rateSelect.value = state.rate;
+  el.rateSelect.disabled = state.boundarySource !== "generated" || Boolean(state.comparison?.enabled);
+  el.symbolSelect.value = state.symbol;
+  const isTotal = state.rate === "none" && !state.comparison?.enabled && state.symbol === "fill" && join.valueByCode.size > 1 && /population|people|count|number|total|household|case|student|enrol|voter/i.test(state.statisticLabel);
+  const unrated = state.rate === "none" ? 0 : join.rawValueByCode.size - join.valueByCode.size;
+  el.rateNotice.textContent = isTotal ? "These look like totals. Places with more people stand out just for being bigger. A rate or bubbles usually compares places more fairly."
+    : unrated ? `${unrated.toLocaleString()} places have no reliable ${state.rate === "perKm2" ? "area" : "population"}, so no rate is shown for them.` : "";
   el.customThresholdsInput.value = state.customThresholds;
   el.binsInput.value = state.bins;
   el.binsOutput.value = String(state.bins);
@@ -460,12 +483,14 @@ function syncColumnSelect(select, selected) {
 }
 
 function contrastWarning() {
-  if (state.transparent) return "";
-  if (contrastRatio(state.missingColor, state.backgroundColor) < 1.2) {
+  if (!state.transparent && contrastRatio(state.missingColor, state.backgroundColor) < 1.2) {
     return `${state.mapMode === "categories" ? "Unassigned-place" : "Missing-data"} color is very close to the background.`;
   }
-  if (contrastRatio(state.borderColor, state.backgroundColor) < 1.2) {
-    return "Boundary strokes may be hard to see against the background.";
+  if (state.mapMode === "categories") {
+    const used = new Set(Object.values(state.placeCategories)), groups = state.categoryGroups.filter((group) => used.has(group.id));
+    for (const [index, group] of groups.entries()) for (const other of groups.slice(index + 1)) {
+      if ((group.pattern || "solid") === (other.pattern || "solid") && colorsLookAlike(group.color, other.color)) return `“${group.name}” and “${other.name}” look alike to some color-blind readers. Change a color or add a pattern.`;
+    }
   }
   return "";
 }
@@ -484,18 +509,16 @@ function renderHeader(visibleFeatures) {
   } else if (state.generatedBoundaryStatus === "error") {
     el.densityNote.textContent = `${visibleCount} ${levelLabel.toLowerCase()} feature${visibleCount === 1 ? "" : "s"} visible. ${state.generatedBoundaryMessage}`;
   } else {
-    const generatedNote = state.boundarySource === "generated" ? ` Source: normalized GeoJSON.${metadata}` : "";
-    el.densityNote.textContent = `${new Set(visibleFeatures.map((feature) => feature.code)).size.toLocaleString()} mapped codes · ${visibleCount.toLocaleString()} geometry records.${generatedNote}`;
+    el.densityNote.textContent = `${visibleCount.toLocaleString()} places shown.${metadata}`;
   }
 }
 
 function boundaryMetadataText() {
   const metadata = state.boundaryMetadata || {};
   const parts = [
-    metadata.releaseTag ? ` Release ${metadata.releaseTag}.` : "",
-    metadata.snapshot ? ` PSGC snapshot ${metadata.snapshot}.` : "",
-    metadata.namriaVersion ? ` NAMRIA ${metadata.namriaVersion}.` : "",
-    metadata.detailSource ? ` Detailed barangay borders preserve original ${metadata.detailVersion} vertices from a pinned community mirror: ${metadata.detailSource}. Overview borders remain simplified.` : "",
+    metadata.snapshot ? ` PSA place list ${metadata.snapshot}.` : "",
+    metadata.namriaVersion ? ` NAMRIA shapes ${metadata.namriaVersion}.` : "",
+    metadata.releaseTag ? ` Map source release ${metadata.releaseTag}.` : "",
     metadata.caveat ? ` ${metadata.caveat}` : ""
   ];
   return parts.join("");
@@ -598,6 +621,8 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
   }
 
   const fragment = document.createDocumentFragment();
+  renderedBorderWidth = borderWidthFor(visibleFeatures, viewBox, rect.width || 900);
+  const tabStop = Math.max(0, visibleFeatures.findIndex((feature) => feature.code === state.selectedCode));
   if (mapSpatialIndex) renderBatchedGeography(geography);
   else visibleFeatures.forEach((feature, record) => {
     const featureValue = join.valueByCode.get(feature.code);
@@ -606,7 +631,7 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
       class: `map-feature${selected ? " is-selected" : ""}`,
       "data-code": feature.code,
       "data-record": record,
-      tabindex: visibleFeatures.length > 3000 ? -1 : 0,
+      tabindex: record === tabStop ? 0 : -1,
       role: "button",
       "aria-label": `${feature.name}, ${placeTypeLabel(feature)}, ${/^\d{10}$/.test(feature.code) && feature.matchStatus !== "unmatched" ? "PSGC code" : "Source identifier"} ${feature.code}. ${state.mapMode === "categories" ? `Category: ${categoryForPlace(feature.code)?.name || "Unassigned"}. ` : ""}Press Enter ${workspaceUi.categoryPaint ? "to paint with the active category" : "for details and editing"}.`
     });
@@ -616,7 +641,7 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
       fill: getFeatureFill(feature, featureValue, scale),
       "fill-rule": "evenodd",
       stroke: selected ? state.highlightColor : state.borderColor,
-      "stroke-width": selected ? state.borderWidth + 1.4 : state.borderWidth,
+      "stroke-width": selected ? renderedBorderWidth + 1.4 : renderedBorderWidth,
       "stroke-linejoin": "round",
       "vector-effect": "non-scaling-stroke"
     });
@@ -626,6 +651,7 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
   });
   geography.appendChild(fragment);
   if (!mapSpatialIndex && typeof appendMapEditingSelection === "function") appendMapEditingSelection(geography, visibleFeatures);
+  renderBubbles(visibleFeatures, join, viewBox, geography);
   renderPlaceLabels(visibleFeatures, join, viewBox, geography);
   const layout = createSvgElement("g", { class: "map-layout" });
   el.mapSvg.appendChild(layout);
@@ -661,12 +687,12 @@ function renderBatchedGeography(geography = el.mapSvg.querySelector(".map-geogra
     renderedBatchOrder.set(color, renderedBatchOrder.size);
     geography.appendChild(createSvgElement("path", {
     class: "map-batch", d: features.map((feature) => mapGeometryPath(feature, true)).join(" "), fill: color, "fill-rule": "nonzero",
-    stroke: state.borderColor, "stroke-width": state.borderWidth, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke", "data-feature-count": features.length
+    stroke: state.borderColor, "stroke-width": renderedBorderWidth, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke", "data-feature-count": features.length
     }));
   }
   for (const { feature, record } of selected) {
     const group = createSvgElement("g", { class: "map-feature is-selected", "data-code": feature.code, "data-record": record, tabindex: 0, role: "button", "aria-label": `${feature.name}. Press Enter for details and editing.` });
-    group.appendChild(createSvgElement("path", { d: mapGeometryPath(feature), fill: getFeatureFill(feature, renderedValues.get(feature.code), renderedScale), "fill-rule": "evenodd", stroke: state.highlightColor, "stroke-width": state.borderWidth + 1.4, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+    group.appendChild(createSvgElement("path", { d: mapGeometryPath(feature), fill: getFeatureFill(feature, renderedValues.get(feature.code), renderedScale), "fill-rule": "evenodd", stroke: state.highlightColor, "stroke-width": renderedBorderWidth + 1.4, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
     geography.appendChild(group);
   }
   if (typeof appendMapEditingSelection === "function") appendMapEditingSelection(geography, renderedFeatures);
@@ -719,21 +745,43 @@ function renderPlaceLabels(features, join, viewBox, target = el.mapSvg) {
   el.labelStatus.textContent = `${shown} labels shown. Overlaps are hidden; zoom or choose a smaller scope to reveal more.`;
 }
 
+// Circle area, not width, grows with the number. The largest circle keeps one size at every zoom.
+function largestBubble(features, join) { return features.reduce((max, feature) => Math.max(max, join.valueByCode.get(feature.code) || 0), 0); }
+function bubbleRadius(value, largest, viewBox) { return largest > 0 && value > 0 ? Math.min(viewBox[2], viewBox[3]) * 0.04 * Math.sqrt(value / largest) : 0; }
+
+function renderBubbles(features, join, viewBox, target, largest = largestBubble(features, join), scale = 1) {
+  if (state.symbol !== "bubbles" || state.mapMode === "categories") return;
+  // ponytail: the 2,000 largest circles; smaller ones would be specks behind them.
+  const places = features.filter((feature) => join.valueByCode.get(feature.code) > 0).sort((a, b) => join.valueByCode.get(b.code) - join.valueByCode.get(a.code)).slice(0, 2000);
+  const group = createSvgElement("g", { class: "map-bubbles", "pointer-events": "none", fill: bubbleColor(), "fill-opacity": 0.65, stroke: "#ffffff" });
+  for (const feature of places) {
+    const cache = cachedFeatureGeometry(feature);
+    if (!Object.hasOwn(cache, "labelPoint")) cache.labelPoint = labelPointForFeature(feature);
+    if (cache.labelPoint) group.appendChild(createSvgElement("circle", { cx: cache.labelPoint.x, cy: cache.labelPoint.y, r: bubbleRadius(join.valueByCode.get(feature.code), largest, viewBox) * scale, "stroke-width": 0.8, "vector-effect": "non-scaling-stroke" }));
+  }
+  target.appendChild(group);
+}
+
+function bubbleColor() { const colors = state.customColors.length ? state.customColors : PALETTES[state.palette].colors; return colors[Math.max(0, colors.length - 2)]; }
+
 function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
   if (!state.showMapLegend) return;
-  const entries = legendEntries(scale, features, join);
+  const entries = legendEntries(scale, features, join, viewBox);
   if (!entries.length) return;
   const unit = layoutUnitsPerPixel(viewBox), size = 12 * unit * state.legendScale, padding = size * 0.8;
+  const symbolWidth = Math.max(size * 2, ...entries.map((entry) => (entry.radius || 0) * 2)), textLeft = symbolWidth + size * 0.8;
   const columns = Math.max(1, Math.min(Number(state.legendColumns) || 1, entries.length, Math.floor(viewBox[2] * 0.85 / (110 * unit)) || 1));
-  const maxColumnWidth = Math.min(260 * unit, viewBox[2] * 0.85 / columns), maxChars = Math.max(3, Math.floor((maxColumnWidth - padding * 2 - size * 2.8) / (size * 0.58)));
+  // On narrow country maps the legend fits in the sea west of Luzon, which has more room than the northeast corner.
+  const beside = el.mapSvg.getBoundingClientRect().width < 600 && getScope().type === "country" && columns === 1;
+  const maxColumnWidth = Math.min(260 * unit, viewBox[2] * (beside ? 0.39 : 0.85) / columns), maxChars = Math.max(3, Math.floor((maxColumnWidth - padding * 2 - textLeft) / (size * 0.58)));
   const heading = state.legendTitle.trim() || (state.mapMode === "categories" ? "Categories" : statisticHeading());
   const titleLines = wrapLayoutText(heading, Math.max(3, Math.floor((maxColumnWidth * columns - padding * 2) / (size * 0.62))));
   const rows = entries.map((entry) => ({ ...entry, lines: wrapLayoutText(entry.label, maxChars) }));
   const columnWidth = Math.min(maxColumnWidth, Math.max(
-    ...rows.flatMap((row) => row.lines.map((line) => padding * 2 + size * 2.8 + line.length * size * 0.58)),
+    ...rows.flatMap((row) => row.lines.map((line) => padding * 2 + textLeft + line.length * size * 0.58)),
     ...titleLines.map((line) => (padding * 2 + line.length * size * 0.62) / columns)
   ));
-  const rowsPerColumn = Math.ceil(rows.length / columns), rowHeight = (row) => Math.max(1.5, row.lines.length * 1.2 + 0.3) * size;
+  const rowsPerColumn = Math.ceil(rows.length / columns), rowHeight = (row) => Math.max(1.5 * size, (row.lines.length * 1.2 + 0.3) * size, (row.radius || 0) * 2.1);
   const width = columnWidth * columns;
   const height = padding * 2 + titleLines.length * size * 1.25 + size * 0.5 + Math.max(...Array.from({ length: columns }, (_, index) => rows.slice(index * rowsPerColumn, (index + 1) * rowsPerColumn).reduce((sum, row) => sum + rowHeight(row), 0)));
   const legend = createSvgElement("g", { class: "map-export-legend", "font-family": "Segoe UI, Arial, sans-serif", "font-size": size, fill: state.legendTextColor });
@@ -745,8 +793,8 @@ function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
   rows.forEach((row, rowIndex) => {
     const column = Math.floor(rowIndex / rowsPerColumn), left = padding + column * columnWidth;
     if (rowIndex % rowsPerColumn === 0) top = rowTop;
-    legend.appendChild(createSvgElement("rect", { x: left, y: top, width: size * 2, height: size * 1.2, fill: row.color }));
-    row.lines.forEach((line, index) => { const text = createSvgElement("text", { x: left + size * 2.8, y: top + size * (1 + index * 1.2) }); text.textContent = line; legend.appendChild(text); });
+    legend.appendChild(row.radius ? createSvgElement("circle", { cx: left + symbolWidth / 2, cy: top + rowHeight(row) / 2, r: row.radius, fill: row.color, "fill-opacity": 0.65 }) : createSvgElement("rect", { x: left, y: top, width: size * 2, height: size * 1.2, fill: row.color, stroke: state.legendTextColor, "stroke-opacity": 0.3, "stroke-width": 0.6, "vector-effect": "non-scaling-stroke" }));
+    row.lines.forEach((line, index) => { const text = createSvgElement("text", { x: left + textLeft, y: top + (row.radius ? rowHeight(row) / 2 + size * 0.35 : size) + size * index * 1.2 }); text.textContent = line; legend.appendChild(text); });
     top += rowHeight(row);
   });
   const canvasWidth = el.mapSvg.getBoundingClientRect().width;
@@ -754,10 +802,10 @@ function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
     const metrics = layoutItemMetrics.get(node);
     return Math.max(bottom, Number(node.getAttribute("data-layout-y")) + (metrics?.height || 0) / viewBox[3]);
   }, 0);
-  addLayoutItem("legend", legend, viewBox, target, { width, height }, { x: 0.96 - width / viewBox[2], y: canvasWidth < 600 ? Math.max(0.14, textBottom + 0.035) : 0.045 });
+  addLayoutItem("legend", legend, viewBox, target, { width, height }, { x: beside ? 0.04 : 0.96 - width / viewBox[2], y: canvasWidth < 600 ? Math.max(0.14, textBottom + 0.035) : 0.045 });
 }
 
-function legendEntries(scale, features, join) {
+function legendEntries(scale, features, join, viewBox = null) {
   if (state.mapMode === "categories") {
     const used = new Set(features.map((feature) => categoryForPlace(feature.code)?.id));
     const entries = state.categoryGroups.filter((group) => used.has(group.id)).map((group) => ({ color: typeof categoryPatternFill === "function" ? categoryPatternFill(group) : group.color, label: group.name, index: -1 }));
@@ -765,6 +813,13 @@ function legendEntries(scale, features, join) {
     return entries;
   }
   const values = [...new Set(features.map((feature) => feature.code))].map((code) => join.valueByCode.get(code)).filter(Number.isFinite);
+  if (state.symbol === "bubbles" && viewBox) {
+    const largest = Math.max(0, ...values), round = (value) => Number(value.toPrecision(1));
+    const sizes = largest > 0 ? [largest, round(largest / 4), round(largest / 20)] : [];
+    const missing = state.legendShowMissing && features.some((feature) => !Number.isFinite(join.valueByCode.get(feature.code)));
+    return [...sizes.map((value) => ({ color: bubbleColor(), radius: bubbleRadius(value, largest, viewBox), label: formatNumber(value), index: -1 })),
+      ...(missing ? [{ color: state.missingColor, label: state.legendMissingLabel.trim() || "No statistic", index: -1 }] : [])];
+  }
   const min = scale.domain?.[0] ?? (values.length ? Math.min(...values) : 0), max = scale.domain?.[1] ?? (values.length ? Math.max(...values) : 0);
   const entries = values.length ? scale.colors.map((color, index) => {
     const automatic = state.classification === "highlight" ? "With statistic" : scale.labels?.length === scale.colors.length + 1
@@ -919,7 +974,13 @@ function refreshNavigationLabels() {
   mapLabelTimer = null;
   const geography = el.mapSvg.querySelector(".map-geography");
   if (!geography || !renderedJoin) return;
-  geography.querySelectorAll(".map-label").forEach((node) => node.remove());
+  geography.querySelectorAll(".map-label, .map-bubbles").forEach((node) => node.remove());
+  const width = borderWidthFor(renderedFeatures, mapViewBox, mapCanvasSize?.width || 900);
+  if (width !== renderedBorderWidth) {
+    renderedBorderWidth = width;
+    geography.querySelectorAll(".map-batch, .map-feature > path").forEach((node) => node.setAttribute("stroke-width", node.parentNode.classList?.contains("is-selected") ? width + 1.4 : width));
+  }
+  renderBubbles(renderedFeatures, renderedJoin, mapViewBox, geography);
   renderPlaceLabels(renderedFeatures, renderedJoin, mapViewBox, geography);
   maybeLoadViewportBoundaryDetail();
 }
@@ -941,6 +1002,20 @@ function zoomMap(factor, anchor = null) {
   hideTooltip();
   clearTimeout(mapLabelTimer);
   mapLabelTimer = setTimeout(refreshNavigationLabels, 120);
+}
+
+// Tab reaches the map once; arrow keys then move to the nearest place in that direction.
+function focusNeighbor(group, key) {
+  const center = (feature) => { const { bounds } = cachedFeatureGeometry(feature); return { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 }; };
+  const origin = center(renderedFeatures[Number(group.dataset.record)]), horizontal = key === "ArrowLeft" || key === "ArrowRight", sign = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
+  let best = null, bestDistance = Infinity;
+  for (const node of el.mapSvg.querySelectorAll(".map-feature")) {
+    const point = center(renderedFeatures[Number(node.dataset.record)]), dx = point.x - origin.x, dy = point.y - origin.y;
+    const ahead = sign * (horizontal ? dx : dy), aside = Math.abs(horizontal ? dy : dx), distance = ahead + aside * 2;
+    if (ahead > 0 && aside <= ahead * 2 && distance < bestDistance) { best = node; bestDistance = distance; }
+  }
+  if (!best) return;
+  group.setAttribute("tabindex", "-1"); best.setAttribute("tabindex", "0"); best.focus();
 }
 
 function bindMapNavigation() {
@@ -1013,6 +1088,12 @@ function bindMapNavigation() {
       event.preventDefault(); event.stopPropagation?.();
       const amount = event.shiftKey ? 0.05 : 0.01;
       moveLayoutItem(item.getAttribute("data-layout-item"), { x: Number(item.getAttribute("data-layout-x")) + (event.key === "ArrowRight" ? amount : event.key === "ArrowLeft" ? -amount : 0), y: Number(item.getAttribute("data-layout-y")) + (event.key === "ArrowDown" ? amount : event.key === "ArrowUp" ? -amount : 0) });
+      return;
+    }
+    const focused = event.target.closest?.(".map-feature");
+    if (focused && !event.altKey && !event.ctrlKey && !event.metaKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+      event.preventDefault();
+      focusNeighbor(focused, event.key);
       return;
     }
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(event); }
@@ -1155,7 +1236,7 @@ function renderSelection(join, visibleFeatures) {
   if (workspaceUi.observedSelection !== state.selectedCode) el.editStatus.textContent = "";
   if (draft) el.editStatus.textContent = "Unapplied changes. Choose Apply changes to update the map.";
   el.selectedPlaceLabel.value = draft ? draft.label : customLabelForFeature(feature, join);
-  el.selectedPlaceValue.value = draft ? draft.value : Number.isFinite(value) ? String(value) : "";
+  el.selectedPlaceValue.value = draft ? draft.value : String(join.rawValueByCode.get(feature.code) ?? "");
   el.resetPlaceButton.textContent = join.importedRowByCode.has(feature.code) ? "Use CSV value again" : "Clear place edit";
   el.resetPlaceButton.disabled = !Object.hasOwn(state.placeOverrides, feature.code) && !draft;
   if (state.comparison?.enabled) {

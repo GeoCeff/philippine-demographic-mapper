@@ -62,6 +62,7 @@ assert(swatches.every((swatch) => /^url\(#category-pattern-/.test(swatch.attribu
 assert(!JSON.stringify(legend, (key, value) => key === "parent" ? undefined : value).includes("NaN"));
 
 state.mapMode = "statistics"; state.showInset = true; state.insetCode = feature.code;
+context.getScope = () => ({ type: "country" });
 const insetTarget = node("svg"); context.renderMapInset([0, 0, 100, 100], insetTarget, join, { colorForValue: () => "#ff0000" });
 const insetPath = insetTarget.children[0].children.find((child) => child.tag === "svg").children[0];
 assert.equal(insetPath.attributes.d, context.mapGeometryPath(feature)); assert.equal(insetPath.attributes.fill, "#ff0000", "inset must use the map's scale, not reclassify one place");

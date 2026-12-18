@@ -5,6 +5,7 @@ function getFeatureFill(feature, value, scale) {
     const group = categoryForPlace(feature.code);
     return typeof categoryPatternFill === "function" ? categoryPatternFill(group) : group?.color || state.missingColor;
   }
+  if (state.symbol === "bubbles" && Number.isFinite(value)) return "#edefeb";
   if (!Number.isFinite(value)) {
     return state.missingColor;
   }
@@ -35,8 +36,10 @@ function buildScale(features, valueByCode) {
     return { colors, colorForValue: () => colors[0] };
   }
 
-  const min = values[0];
-  const max = values[values.length - 1];
+  // Two-sided colors only mean something when zero sits in the middle.
+  const reach = palette.twoSided && values[0] < 0 && values.at(-1) > 0 ? Math.max(-values[0], values.at(-1)) : 0;
+  const min = reach ? -reach : values[0];
+  const max = reach || values[values.length - 1];
   if (singleValue) {
     const color = colors[colors.length - 1];
     return { colors: [color], colorForValue: () => color };
@@ -53,7 +56,7 @@ function buildScale(features, valueByCode) {
     };
   }
 
-  if (state.classification === "quantile") {
+  if (state.classification === "quantile" && !reach) {
     const thresholds = colors.slice(1).map((_, index) => quantile(values, (index + 1) / colors.length));
     return {
       colors,
@@ -65,7 +68,7 @@ function buildScale(features, valueByCode) {
     };
   }
 
-  if (state.classification === "natural") {
+  if (state.classification === "natural" && !reach) {
     const thresholds = naturalBreakThresholds(values, colors.length);
     const naturalColors = sampleColors(ramp, thresholds.length + 1);
     return { colors: naturalColors, labels: legendLabels(min, max, thresholds), colorForValue(value) {
@@ -88,6 +91,7 @@ function buildScale(features, valueByCode) {
   const thresholds = colors.slice(1).map((_, index) => min + ((max - min) * (index + 1)) / colors.length);
   return {
     colors,
+    twoSided: reach > 0,
     labels: legendLabels(min, max, thresholds),
     colorForValue(value) {
       if (max === min) return colors[colors.length - 1];
@@ -95,6 +99,22 @@ function buildScale(features, valueByCode) {
       return colors[index];
     }
   };
+}
+
+// Machado et al. (2009) simulation of full red (protan) and green (deutan) color blindness, in linear RGB.
+const COLOR_BLINDNESS = [[[0.152, 1.053, -0.205], [0.115, 0.786, 0.099], [-0.004, -0.048, 1.052]], [[0.367, 0.861, -0.228], [0.280, 0.673, 0.047], [-0.012, 0.043, 0.969]]];
+
+function colorsLookAlike(a, b) {
+  const linear = (hex) => hexToChannels(hex).map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  const lab = (rgb) => {
+    const [r, g, b] = rgb.map((value) => Math.max(0, value));
+    const cone = [0.4122 * r + 0.5363 * g + 0.0515 * b, 0.2119 * r + 0.6807 * g + 0.1074 * b, 0.0883 * r + 0.2817 * g + 0.63 * b].map(Math.cbrt);
+    return [0.2105 * cone[0] + 0.7936 * cone[1] - 0.0041 * cone[2], 1.978 * cone[0] - 2.4286 * cone[1] + 0.4506 * cone[2], 0.0259 * cone[0] + 0.7828 * cone[1] - 0.8087 * cone[2]];
+  };
+  return COLOR_BLINDNESS.some((matrix) => {
+    const [left, right] = [a, b].map((hex) => { const rgb = linear(hex); return lab(matrix.map((row) => row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])); });
+    return Math.hypot(...left.map((value, index) => value - right[index])) < 0.06;
+  });
 }
 
 function sampleColors(colors, count) {

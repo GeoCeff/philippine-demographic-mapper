@@ -6,7 +6,7 @@ const scriptOrder = [
   "src/data.js",
   "src/state.js",
   "src/utils.js",
-  "src/boundary-detail.js", "src/boundary-loader.js",
+  "src/place-changes.js", "src/topology.js", "src/boundary-detail.js", "src/boundary-loader.js",
   "src/csv.js",
   "src/matching.js",
   "src/classification.js",

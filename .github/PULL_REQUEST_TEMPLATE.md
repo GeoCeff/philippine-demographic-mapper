@@ -10,6 +10,6 @@
 ## Data Caveats
 
 - Source/vintage, coverage or identifier changes (or none):
-- For boundary changes: `npm run boundaries:check` result and geometry/membership evidence:
+- For boundary changes: `npm run places:check` result:
 
 <!-- Use sanitized examples only. Do not include private CSV/project contents, credentials or sensitive screenshots. Report exploitable issues through SECURITY.md. -->

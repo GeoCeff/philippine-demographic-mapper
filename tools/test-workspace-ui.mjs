@@ -227,7 +227,7 @@ state.selectedCode = "0730600000";
 workspaceUi.drafts.clear();
 workspaceUi.observedSelection = null;
 const features = context.getAdminFeatures();
-const join = { valueByCode: new Map([[state.selectedCode, 8]]), importedRowByCode: new Map([[state.selectedCode, { value: "8" }]]) };
+const join = { valueByCode: new Map([[state.selectedCode, 8]]), rawValueByCode: new Map([[state.selectedCode, 8]]), importedRowByCode: new Map([[state.selectedCode, { value: "8" }]]) };
 context.renderSelection(join, features);
 assert(el.selectionDetails.innerHTML.includes(context.placeDetailsMarkup(features.find((item) => item.code === state.selectedCode), 8, join)),
   "the selected-place editor must reuse the same details as hovering");
@@ -494,7 +494,8 @@ assert.equal(workspaceUi.categoryPaint, true); assert.equal(el.stopCategoryPaint
 await emit(document, "keydown", { key: "Escape" });
 assert.equal(workspaceUi.categoryPaint, false, "Escape must end painting");
 el.categoryPaintInput.checked = true; await emit(el.categoryPaintInput, "change");
-context.setActivePanel("places"); assert.equal(workspaceUi.categoryPaint, false, "navigating away must end painting");
+context.setActivePanel("places"); assert.equal(workspaceUi.categoryPaint, true, "the tool above the map must not change with the panel");
+await emit(document, "keydown", { key: "Escape" });
 await emit(el.addCategoryButton, "click");
 assert.equal(state.categoryGroups.length, 2); assert.equal(workspaceUi.activeCategoryId, "group-2");
 workspaceUi.activeCategoryId = "group-1";

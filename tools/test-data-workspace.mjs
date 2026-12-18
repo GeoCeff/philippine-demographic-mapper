@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 
 const context = vm.createContext({ assert, console, Intl, Blob, URL, Map, Set });
-for (const path of ["src/data.js", "src/state.js", "src/utils.js", "src/csv.js", "src/matching.js", "src/export.js", "src/data-workspace.js"]) vm.runInContext(await readFile(path, "utf8"), context, { filename: path });
+for (const path of ["src/data.js", "src/state.js", "src/utils.js", "src/place-changes.js", "src/boundary-loader.js", "src/csv.js", "src/matching.js", "src/export.js", "src/data-workspace.js"]) vm.runInContext(await readFile(path, "utf8"), context, { filename: path });
 vm.runInContext(`
 const features = [
   { code: "001", name: "Santa Cruz", level: "city", provinceName: "Laguna", provinceCode: "01" },
@@ -20,8 +20,9 @@ const parsed = { columns: ["name", "parent", "value"], rows: [
 let review = reviewTabularImport(parsed, settings, features, scope);
 assert.equal(review.accepted.length, 1);
 assert.equal(review.accepted[0].code, "001", "case/whitespace normalization should retain exact names");
-assert.equal(review.ambiguousCount, 1, "ambiguous names must never auto-join");
-assert.equal(review.records[2].candidates.length, 0, "nearby spellings must not fuzzy-join");
+assert.equal(review.ambiguousCount, 2, "ambiguous and similar names must wait for a choice");
+assert.equal(review.records[2].candidates[0].code, "003", "a near spelling must be offered");
+assert.equal(review.records[2].feature, null, "a near spelling must never join by itself");
 review = reviewTabularImport(parsed, settings, features, scope, new Map([[0, "002"]]));
 assert.equal(review.accepted.length, 2, "a reviewed choice must resolve ambiguity");
 review = reviewTabularImport(parsed, settings, features, scope, new Map([[0, "001"]]));

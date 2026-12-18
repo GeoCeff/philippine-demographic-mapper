@@ -160,9 +160,10 @@ function createSvgElement(tag, attrs) {
 function activeMetricDetails() {
   const comparison = state.comparison?.enabled ? state.comparison : null;
   return { statistic: comparison && typeof comparisonHeading === "function" ? comparisonHeading(comparison) : state.statisticLabel,
-    unit: comparison?.method === "percent" ? "%" : state.metricUnit,
+    unit: comparison ? comparison.method === "percent" ? "%" : state.metricUnit
+      : state.rate === "per1000" ? `${state.metricUnit} per 1,000 people`.trim() : state.rate === "perKm2" ? `${state.metricUnit} per km²`.trim() : state.metricUnit,
     period: comparison ? `${comparison.baselinePeriod || comparison.baselineColumn} → ${comparison.currentPeriod || comparison.currentColumn}` : state.metricPeriod,
-    source: state.metricSource, comparison };
+    source: [state.metricSource, !comparison && state.rate === "per1000" && "Rates use PSA 2024 census population"].filter(Boolean).join("; "), comparison };
 }
 
 function statisticHeading() {
@@ -179,7 +180,7 @@ function placeDetailsMarkup(feature, value, join) {
   const rawValue = String(row?.[state.valueColumn] ?? "").trim();
   const statistic = statisticHeading();
   const hasValue = Number.isFinite(value);
-  const source = comparing && typeof comparisonDescription === "function" ? comparisonDescription(row) : manual ? "Manual entry" : row ? `Imported column: ${state.valueColumn}` : hasValue ? "Mapped statistic" : "No statistic has been added. Missing does not mean zero.";
+  const source = comparing && typeof comparisonDescription === "function" ? comparisonDescription(row) : manual ? "Manual entry" : row ? `Imported column: ${state.valueColumn}` : hasValue && state.builtInData === "population" ? "2024 Census of Population, Philippine Statistics Authority" : hasValue ? "Mapped statistic" : "No statistic has been added. Missing does not mean zero.";
   const reason = hasValue ? "" : comparing ? (typeof getImportedValueIssue === "function" ? getImportedValueIssue(row) : "Baseline or current value is unavailable.") : manual
     ? String(state.placeOverrides[feature.code].value).trim() ? "The manual statistic is not a valid number." : "Cleared manually. Any CSV value is overridden."
     : row ? rawValue ? `The CSV entry “${rawValue}” is not a valid number.` : "The statistic cell in the CSV is blank."
@@ -193,9 +194,10 @@ function placeDetailsMarkup(feature, value, join) {
       <div><dt>${hasPsgc ? "PSGC code" : "Source identifier"}</dt><dd><code>${escapeHtml(feature.code)}</code></dd></div>
     </dl>
     <p class="place-code-help">${hasPsgc ? "Philippine Standard Geographic Code. Used to match CSV rows to this place." : "Unmatched boundary record. This identifier is not an official PSGC code."}</p>
-    ${feature.matchStatus === "fuzzy" ? '<p class="note">The source matched this boundary by a similar name. Review the boundary details before publishing.</p>' : ""}
+    ${feature.approximateShape ? '<p class="note">This place is new or changed, and its official shape is not published. The outline is approximate.</p>' : ""}
     ${state.mapMode === "categories" ? `<dl class="place-facts"><div><dt>Category</dt><dd><strong>${escapeHtml(categoryForPlace(feature.code)?.name || "Unassigned")}</strong></dd></div></dl>` : ""}
     <dl class="place-facts place-statistic"><div><dt>${escapeHtml(statistic)}</dt><dd><strong>${hasValue ? formatNumber(value) : "No statistic available"}</strong></dd></div></dl>
+    ${Number.isFinite(feature.population) && state.builtInData !== "population" ? `<dl class="place-facts"><div><dt>2024 population</dt><dd>${feature.population.toLocaleString("en-US")}</dd></div></dl>` : ""}
     <p class="place-data-source">${escapeHtml(source)}</p>
     ${reason ? `<p class="place-value-help">${escapeHtml(reason)}</p>` : ""}
     ${row && !manual && /illustrative|sample values|sample statistics/i.test(state.sourceNote) ? '<p class="place-value-help">Illustrative sample statistic, not a demographic observation.</p>' : ""}

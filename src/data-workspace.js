@@ -4,6 +4,55 @@ const dataWorkspace = { pending: null, file: null, choices: new Map(), reviewPag
 
 function normalizePlaceName(value) { return String(value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en"); }
 
+// Spelling differences that never distinguish two places: accents, punctuation, "City of", and saint abbreviations.
+function looseNameKey(value) {
+  return normalizePlaceName(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\([^)]*\)/g, " ").replace(/\b(?:bgy|brgy|barangay|city of|city|municipality of|pob(?:lacion)?)\b\.?/g, " ")
+    .replace(/\bsto\b\.?/g, "santo").replace(/\bsta\b\.?/g, "santa").replace(/\bst\b\.?/g, "saint").replace(/\bgen\b\.?/g, "general").replace(/[^a-z0-9]+/g, "");
+}
+
+function editDistance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+// Finds the parents of any city or barangay code, loaded or not: a barangay code starts with its city's seven digits.
+function smallerPlaceFinder(level) {
+  const admin = new Map(generatedAdminFeatures.map((feature) => [feature.code, feature]));
+  return (raw) => {
+    const { code } = resolveImportedCode(raw, (item) => admin.has(item));
+    const city = /^\d{10}$/.test(code) ? admin.get(`${code.slice(0, 7)}000`) : null;
+    if (!city || city.level !== "city" || level === "city" && code === city.code) return null;
+    return { code, target: level === "region" ? city.regionCode : level === "city" || isIndependentCity(city) ? city.code : city.provinceCode };
+  };
+}
+
+// Adds city or barangay counts up to the map level. Only the first row of a repeated place is added.
+function rollUpRows(parsed, settings, placeOf) {
+  const totals = new Map(), seen = new Set(), problems = { unknown: 0, blank: 0, repeated: 0 };
+  for (const row of parsed.rows) {
+    const place = placeOf(row[settings.keyColumn]), value = parseValue(row[settings.valueColumn]);
+    if (!place?.target) { problems.unknown++; continue; }
+    if (!Number.isFinite(value)) { problems.blank++; continue; }
+    if (seen.has(place.code)) { problems.repeated++; continue; }
+    seen.add(place.code);
+    const total = totals.get(place.target) || { sum: 0, places: 0 };
+    total.sum += value; total.places++; totals.set(place.target, total);
+  }
+  return { columns: [settings.keyColumn, settings.valueColumn, "places_added"], problems, added: seen.size,
+    rows: [...totals].map(([code, total]) => ({ [settings.keyColumn]: code, [settings.valueColumn]: String(Number(total.sum.toPrecision(15))), places_added: String(total.places) })) };
+}
+
+function canRollUp(pending) {
+  if (state.boundarySource !== "generated" || state.level === "barangay" || pending.settings.matchMode !== "code" || pending.settings.mode !== "numeric") return false;
+  const placeOf = smallerPlaceFinder(state.level), own = getLevelFeatureIndex().byCode;
+  return pending.rows.slice(0, 200).some((row) => { const code = row[pending.settings.keyColumn]; return placeOf(code) && !own.has(resolveImportedCode(code, (item) => own.has(item)).code); });
+}
+
 function reviewTabularImport(parsed, settings, features, scope, choices = new Map()) {
   const byCode = new Map(features.map((feature) => [feature.code, feature])), byName = new Map();
   for (const feature of byCode.values()) {
@@ -11,13 +60,33 @@ function reviewTabularImport(parsed, settings, features, scope, choices = new Ma
     if (!byName.has(name)) byName.set(name, []);
     byName.get(name).push(feature);
   }
+  let looseNames = null;
+  const suggest = (text) => {
+    const key = looseNameKey(text);
+    if (!key) return [];
+    if (!looseNames) {
+      looseNames = new Map();
+      for (const feature of byCode.values()) if (featureInScope(feature, scope)) { const name = looseNameKey(feature.name); looseNames.set(name, [...looseNames.get(name) || [], feature]); }
+    }
+    if (looseNames.has(key)) return looseNames.get(key).slice(0, 12);
+    // ponytail: typo search only for lists up to 2,500 names; choose a smaller area to get it for barangays.
+    if (key.length < 5 || looseNames.size > 2500) return [];
+    const limit = key.length < 8 ? 1 : 2;
+    return [...looseNames].filter(([name]) => Math.abs(name.length - key.length) <= limit && editDistance(name, key) <= limit).flatMap(([, places]) => places).slice(0, 6);
+  };
   const records = parsed.rows.map((row, index) => {
     const key = row[settings.keyColumn], parent = normalizePlaceName(row[settings.parentColumn]);
-    let candidates = settings.matchMode === "name" ? (byName.get(normalizePlaceName(key)) || []) : [byCode.get(String(key ?? "").trim())].filter(Boolean);
+    const code = settings.matchMode === "name" ? null : resolveImportedCode(key, (item) => byCode.has(item));
+    let candidates = code ? [byCode.get(code.code)].filter(Boolean) : byName.get(normalizePlaceName(key)) || [];
+    const suggested = !code && !candidates.length;
+    if (suggested) candidates = suggest(key);
     if (settings.matchMode === "name" && parent) candidates = candidates.filter((feature) => [feature.regionName, feature.provinceName, feature.cityName, feature.regionCode, feature.provinceCode, feature.cityCode].some((value) => normalizePlaceName(value) === parent));
     candidates = candidates.filter((feature) => featureInScope(feature, scope));
-    const chosen = choices.has(index) ? candidates.find((feature) => feature.code === choices.get(index)) : candidates.length === 1 ? candidates[0] : null;
-    return { index, row, candidates, feature: chosen, code: chosen?.code || "", reason: choices.get(index) === "" ? "Excluded by you" : chosen ? "Matched" : candidates.length > 1 ? "Ambiguous name — choose a place or exclude" : "No exact place in this area and map level" };
+    const chosen = choices.has(index) ? candidates.find((feature) => feature.code === choices.get(index)) : candidates.length === 1 && !suggested ? candidates[0] : null;
+    const missing = code && (PLACE_CHANGES.split[code.code] || PLACE_CHANGES.merged[code.code] || (generatedMissingShapes.has(code.code) ? "A real barangay, but no official map shape is published for it" : ""));
+    const matched = [suggested ? "Matched to the place you chose" : "Matched", code?.note, code && PLACE_CHANGES.resized[code.code] && `Check the year: ${PLACE_CHANGES.resized[code.code]}`].filter(Boolean).join(". ");
+    return { index, row, candidates, suggested: suggested && candidates.length > 0, recoded: Boolean(chosen && /^Older/.test(code?.note)), feature: chosen, code: chosen?.code || "",
+      reason: choices.get(index) === "" ? "Excluded by you" : chosen ? matched : suggested && candidates.length ? "Similar name — confirm the place or exclude" : candidates.length > 1 ? "Ambiguous name — choose a place or exclude" : missing || "No exact place in this area and map level" };
   });
   const groups = new Map();
   for (const record of records) if (record.code) { if (!groups.has(record.code)) groups.set(record.code, []); groups.get(record.code).push(record); }
@@ -33,7 +102,7 @@ function reviewTabularImport(parsed, settings, features, scope, choices = new Ma
     } else if (!text) record.reason += " — blank statistic remains missing (not zero)";
   }
   return { records, accepted: records.filter((record) => record.code), skipped: records.filter((record) => !record.code), duplicateCount: records.filter((record) => record.duplicate).length,
-    invalidValueCount: records.filter((record) => record.invalidValue).length, ambiguousCount: records.filter((record) => record.candidates.length > 1 && !record.feature && choices.get(record.index) !== "").length };
+    invalidValueCount: records.filter((record) => record.invalidValue).length, recodedCount: records.filter((record) => record.recoded).length, ambiguousCount: records.filter((record) => (record.candidates.length > 1 || record.suggested) && !record.feature && choices.get(record.index) !== "").length };
 }
 
 function getComparisonValueDetails(row, comparison = state.comparison) {
@@ -80,7 +149,7 @@ async function importDataFile(file, sheetName = "") {
     dataWorkspace.pending = { ...parsed, settings: { matchMode: /code|psgc/i.test(keyColumn) ? "code" : "name", keyColumn,
       parentColumn: chooseColumn(parsed.columns, ["parent", "parent_name", "city", "municipality", "province", "region"], ""),
       valueColumn: chooseNumericColumn(parsed.rows, parsed.columns, keyColumn) || parsed.columns.find((column) => column !== keyColumn) || "",
-      categoryColumn: chooseColumn(parsed.columns, ["category", "group", "class"], ""), mode: "numeric", duplicates: "exclude" } };
+      categoryColumn: chooseColumn(parsed.columns, ["category", "group", "class"], ""), mode: "numeric", duplicates: "exclude", combine: "none" } };
     dataWorkspace.file = file; dataWorkspace.choices.clear(); dataWorkspace.reviewPage = 0;
     dataWorkspace.message = "Review the place matching and skipped rows before applying. Existing map data stays in place until Apply.";
     if (typeof setActivePanel === "function") setActivePanel("data");
@@ -90,7 +159,8 @@ async function importDataFile(file, sheetName = "") {
 
 function importReview() {
   const pending = dataWorkspace.pending;
-  return pending ? reviewTabularImport(pending, pending.settings, getLevelFeatureIndex().features, getScope(), dataWorkspace.choices) : null;
+  if (pending) pending.rolled = pending.settings.combine === "sum" && canRollUp(pending) ? rollUpRows(pending, pending.settings, smallerPlaceFinder(state.level)) : null;
+  return pending ? reviewTabularImport(pending.rolled || pending, pending.settings, getLevelFeatureIndex().features, getScope(), dataWorkspace.choices) : null;
 }
 
 function bindDataWorkspaceEvents() {
@@ -162,14 +232,15 @@ async function applyReviewedImport() {
     state.mapMode = "categories";
   } else {
     let codeColumn = "resolved_psgc_code"; while (pending.columns.includes(codeColumn)) codeColumn = `_${codeColumn}`;
+    state.builtInData = ""; state.rate = "none";
     state.importedRows = review.accepted.map((item) => ({ ...item.row, [codeColumn]: item.code }));
-    state.columns = [...pending.columns, codeColumn]; state.keyColumn = codeColumn; state.valueColumn = pending.settings.valueColumn;
+    state.columns = [...(pending.rolled || pending).columns, codeColumn]; state.keyColumn = codeColumn; state.valueColumn = pending.settings.valueColumn;
     state.statisticLabel = pending.settings.valueColumn.slice(0, 60);
     state.labelColumn = chooseColumn(pending.columns, ["label", "annotation", "note"], ""); state.comparison = { ...state.comparison, enabled: false };
     state.placeOverrides = {}; state.selectedCode = null; state.mapMode = "statistics";
     state.projectName = dataWorkspace.file.name.replace(/\.(?:csv|xlsx)$/i, ""); state.layoutTitle = state.projectName;
     state.metricPeriod = ""; state.metricUnit = ""; state.metricSource = "";
-    state.sourceNote = `Statistics imported from ${dataWorkspace.file.name}. Confirm their source, unit and period. Boundaries remain their documented historical snapshot.`;
+    state.sourceNote = PROJECT_STATE_DEFAULTS.sourceNote;
     resetWorkspaceEdits();
   }
   state.importProvenance = { fileName: dataWorkspace.file.name.slice(0, 240), sheetName: (pending.sheetName || "").slice(0, 128), matchMode: pending.settings.matchMode,
@@ -185,6 +256,7 @@ function applyPeriodComparison() {
   if (!comparison.baselinePeriod || !comparison.currentPeriod) { dataWorkspace.message = "Name both reference periods so the comparison is explicit."; renderDataWorkspace(); return; }
   if (!state.importedRows.some((row) => Number.isFinite(getComparisonValueDetails(row, comparison).value))) { dataWorkspace.message = "No valid comparison pairs exist. Check the columns; percentage change needs a positive baseline."; renderDataWorkspace(); return; }
   state.comparison = comparison; state.mapMode = "statistics";
+  if (["density", "densityOriginal"].includes(state.palette) && !state.customColors.length) state.palette = "change";
   dataWorkspace.message = "Comparison applied. Manual statistic values are ignored while comparing; custom labels and saved edits are preserved. Review the unit and source before exporting."; render();
 }
 
@@ -204,9 +276,11 @@ function renderDataWorkspace(join) {
     const reviewSignature = JSON.stringify([state.boundarySource, state.scopeId, state.level, pending.settings, [...dataWorkspace.choices], review.accepted.length, review.skipped.length]);
     if (pending.reviewSignature !== reviewSignature) document.getElementById("acknowledgeSkippedInput").checked = false;
     pending.reviewSignature = reviewSignature;
-    document.getElementById("pendingImportSummary").textContent = `${review.records.length.toLocaleString()} rows · ${review.accepted.length.toLocaleString()} ready · ${review.skipped.length.toLocaleString()} excluded · ${review.ambiguousCount} ambiguous · ${review.duplicateCount} duplicate rows · ${review.invalidValueCount} invalid statistics. Matches use this map level and area; names are exact apart from case and whitespace. Blank statistics remain missing; zero is valid.`;
+    document.getElementById("pendingImportSummary").textContent = `${review.records.length.toLocaleString()} rows · ${review.accepted.length.toLocaleString()} ready · ${review.skipped.length.toLocaleString()} excluded · ${review.recodedCount ? `${review.recodedCount.toLocaleString()} older codes updated · ` : ""}${review.ambiguousCount} need a choice · ${review.duplicateCount} duplicate rows · ${review.invalidValueCount} invalid statistics. Matches use this map level and area. Blank statistics remain missing; zero is valid.${pending.rolled ? ` Added up from ${pending.rolled.added.toLocaleString()} smaller places. Not added: ${pending.rolled.problems.unknown} unknown, ${pending.rolled.problems.blank} without a number, ${pending.rolled.problems.repeated} repeated.` : ""}`;
+    document.getElementById("importCombineField").hidden = !canRollUp(pending);
+    document.getElementById("importCombineSelect").value = pending.settings.combine;
     const page = review.records.slice(dataWorkspace.reviewPage * 20, dataWorkspace.reviewPage * 20 + 20);
-    document.getElementById("pendingImportRows").innerHTML = `<table class="review-table"><caption>Place matching review — page ${dataWorkspace.reviewPage + 1} of ${pageCount}</caption><thead><tr><th scope="col">Row</th><th scope="col">Input</th><th scope="col">Match</th><th scope="col">Status</th></tr></thead><tbody>${page.map((record) => `<tr><th scope="row">${record.index + 1}</th><td>${escapeHtml(record.row[pending.settings.keyColumn])}</td><td>${record.candidates.length > 1 ? `<select aria-label="Resolve data row ${record.index + 1}" data-resolve-row="${record.index + 1}"><option value="">Exclude unresolved row</option>${record.candidates.map((feature) => `<option value="${escapeAttr(feature.code)}"${record.code === feature.code ? " selected" : ""}>${escapeHtml(`${feature.name} · ${featurePath(feature)} · ${feature.code}`)}</option>`).join("")}</select>` : escapeHtml(record.feature ? `${record.feature.name} · ${record.feature.code}` : "No match")}</td><td>${escapeHtml(record.reason)}</td></tr>`).join("")}</tbody></table>`;
+    document.getElementById("pendingImportRows").innerHTML = `<table class="review-table"><caption>Place matching review — page ${dataWorkspace.reviewPage + 1} of ${pageCount}</caption><thead><tr><th scope="col">Row</th><th scope="col">Input</th><th scope="col">Match</th><th scope="col">Status</th></tr></thead><tbody>${page.map((record) => `<tr><th scope="row">${record.index + 1}</th><td>${escapeHtml(record.row[pending.settings.keyColumn])}</td><td>${record.candidates.length > 1 || record.suggested ? `<select aria-label="Resolve data row ${record.index + 1}" data-resolve-row="${record.index + 1}"><option value="">Exclude unresolved row</option>${record.candidates.map((feature) => `<option value="${escapeAttr(feature.code)}"${record.code === feature.code ? " selected" : ""}>${escapeHtml(`${feature.name} · ${featurePath(feature)} · ${feature.code}`)}</option>`).join("")}</select>` : escapeHtml(record.feature ? `${record.feature.name} · ${record.feature.code}` : "No match")}</td><td>${escapeHtml(record.reason)}</td></tr>`).join("")}</tbody></table>`;
     document.getElementById("importReviewPrevious").disabled = dataWorkspace.reviewPage === 0; document.getElementById("importReviewNext").disabled = dataWorkspace.reviewPage + 1 >= pageCount;
     document.getElementById("acknowledgeSkippedField").hidden = !review.skipped.length;
     document.getElementById("applyImportButton").disabled = !review.accepted.length || dataWorkspace.loading;
@@ -222,7 +296,7 @@ function renderDataWorkspace(join) {
   document.getElementById("comparisonActiveNotice").textContent = comparison.enabled ? `${comparison.method === "percent" ? "Percentage" : "Absolute"} change: ${comparison.baselinePeriod} → ${comparison.currentPeriod}. ${comparisonIssues} source rows cannot be calculated.` : "Comparison is off. Values come from the selected statistic column.";
   document.getElementById("clearComparisonButton").disabled = !comparison.enabled;
   const provenance = state.importProvenance;
-  document.getElementById("importProvenanceNotice").textContent = provenance ? `Last reviewed import: ${provenance.fileName}${provenance.sheetName ? ` / ${provenance.sheetName}` : ""}; ${provenance.appliedRows} applied, ${provenance.skippedRows} skipped; ${provenance.matchMode === "name" ? "exact names and parent context" : "place codes"}.${provenance.categoryOverlay ? " Category overlay; statistics kept." : ""}` : "";
+  document.getElementById("importProvenanceNotice").textContent = provenance ? `Last reviewed import: ${provenance.fileName}${provenance.sheetName ? ` / ${provenance.sheetName}` : ""}; ${provenance.appliedRows} applied, ${provenance.skippedRows} skipped; ${provenance.matchMode === "name" ? "reviewed names and parent areas" : "place codes"}.${provenance.categoryOverlay ? " Category overlay; statistics kept." : ""}` : "";
   renderLinkedDataTable(join);
 }
 
@@ -240,7 +314,7 @@ function renderLinkedDataTable(join = buildJoin()) {
     const row = join.importedRowByCode.get(feature.code), value = join.valueByCode.get(feature.code);
     if (categories) return `<td><select data-data-code="${escapeAttr(feature.code)}" data-data-category="true" aria-label="Category for ${escapeAttr(feature.name)}"><option value="">Unassigned</option>${state.categoryGroups.map((group) => `<option value="${escapeAttr(group.id)}"${state.placeCategories[feature.code] === group.id ? " selected" : ""}>${escapeHtml(group.name)}</option>`).join("")}</select></td>`;
     if (comparison) return [state.comparison.baselineColumn, state.comparison.currentColumn].map((column) => `<td>${row ? `<input type="text" inputmode="decimal" maxlength="2000" aria-label="${escapeAttr(`${feature.name}: ${column}`)}" data-data-code="${escapeAttr(feature.code)}" data-data-column="${escapeAttr(column)}" value="${escapeAttr(row[column] ?? "")}">` : "No source row"}</td>`).join("") + `<td>${Number.isFinite(value) ? escapeHtml(formatNumber(value)) : "Missing"}</td>`;
-    const raw = state.placeOverrides[feature.code]?.value ?? row?.[state.valueColumn] ?? "";
+    const raw = state.placeOverrides[feature.code]?.value ?? row?.[state.valueColumn] ?? (state.builtInData ? join.rawValueByCode.get(feature.code) : "") ?? "";
     return `<td><input type="text" inputmode="decimal" maxlength="120" aria-label="Statistic for ${escapeAttr(feature.name)}" data-data-code="${escapeAttr(feature.code)}" value="${escapeAttr(raw)}"></td>`;
   };
   container.innerHTML = `<table class="review-table"><caption>Editable data for this map area</caption><thead><tr><th scope="col">Place</th><th scope="col">Code</th>${comparison && !categories ? `<th scope="col">${escapeHtml(state.comparison.baselinePeriod)}</th><th scope="col">${escapeHtml(state.comparison.currentPeriod)}</th><th scope="col">Change</th>` : `<th scope="col">${categories ? "Category" : "Statistic"}</th>`}</tr></thead><tbody>${page.map((feature) => `<tr${feature.code === state.selectedCode ? ' aria-current="true"' : ""}><th scope="row"><button type="button" class="text-button" data-select-data-place="${escapeAttr(feature.code)}">${escapeHtml(feature.name)}</button><small>${escapeHtml(featurePath(feature))}</small></th><td>${escapeHtml(feature.code)}</td>${cell(feature)}</tr>`).join("") || `<tr><td colspan="5">No places match these filters.</td></tr>`}</tbody></table>`;

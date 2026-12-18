@@ -9,8 +9,21 @@ const LEVELS = [
 
 const PALETTES = {
   density: {
-    label: "Population-style coral",
+    label: "Coral",
+    colors: ["#fde0c2", "#fdc894", "#fdae6b", "#fd8d3c", "#ec6a1c", "#c94a06", "#8c2d04"]
+  },
+  densityOriginal: {
+    label: "Coral (original)",
     colors: ["#fff5eb", "#fee6ce", "#fdd0a2", "#fdae6b", "#fd8d3c", "#e6550d", "#a63603"]
+  },
+  cividis: {
+    label: "Yellow to navy (safe for color-blind readers)",
+    colors: ["#fee838", "#d9c55c", "#b5a56f", "#918877", "#6f6e77", "#4b546d", "#1d3557"]
+  },
+  change: {
+    label: "Decrease and increase (blue to red)",
+    colors: ["#2166ac", "#67a9cf", "#b9d7ea", "#e6e2da", "#f6c3a6", "#e07a5b", "#b2182b"],
+    twoSided: true
   },
   emerald: {
     label: "Laguna green",
@@ -25,7 +38,7 @@ const PALETTES = {
     colors: ["#f9edf1", "#efc7d1", "#dc8ea3", "#c65373", "#9f3158", "#742245", "#4e1935"]
   },
   okabeIto: {
-    label: "Colorblind safe",
+    label: "Seven distinct colors (no order)",
     colors: ["#f0e442", "#56b4e9", "#009e73", "#0072b2", "#d55e00", "#cc79a7", "#000000"]
   },
   monoInk: {

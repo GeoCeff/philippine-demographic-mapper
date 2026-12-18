@@ -16,6 +16,7 @@ const state = {
   legendColumns: 1, showInset: false, insetCode: "", insetPosition: { x: 0.72, y: 0.62 },
   comparison: { enabled: false, baselineColumn: "", currentColumn: "", method: "absolute", baselinePeriod: "", currentPeriod: "" },
   importProvenance: null,
+  builtInData: "", rate: "none", symbol: "fill",
   scopeId: "PH",
   level: "province",
   boundarySource: "generated",
@@ -35,9 +36,9 @@ const state = {
   transparent: false,
   exportWidth: 1600,
   exportHeight: 2000,
-  layoutTitle: "Philippine demographic map",
-  layoutSubtitle: "Add your statistics by PSGC code",
-  sourceNote: "Boundaries: PSA / NAMRIA, 2023 snapshot. Historical coverage gaps apply.",
+  layoutTitle: "Philippine map",
+  layoutSubtitle: "",
+  sourceNote: "Boundaries: PSA / NAMRIA via OCHA, places as of September 2026. Borders are approximate.",
   showLayoutText: true,
   importedRows: [],
   columns: [],
@@ -51,7 +52,7 @@ const state = {
   metricUnit: "", metricPeriod: "", metricSource: "", numberPrecision: "auto", camera: null,
   placeOverrides: {},
   selectedCode: null,
-  projectName: "Philippine demographic map"
+  projectName: "Philippine map"
 };
 
 const layoutEditor = { enabled: false, selected: "legend" };

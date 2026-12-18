@@ -43,3 +43,19 @@ async function assertNoLinks(path) {
     if (dirname(current) === current) break;
   }
 }
+
+export function validateCollection(value, expectedCount, label = "boundaries") {
+  if (value?.type !== "FeatureCollection" || !Array.isArray(value.features) || value.features.length !== expectedCount) throw new Error(`${label}: source feature count differs from manifest`);
+  for (const feature of value.features) {
+    const geometry = feature?.geometry;
+    if (feature.type !== "Feature" || !["Polygon", "MultiPolygon"].includes(geometry?.type)) throw new Error(`${label}: expected polygon geometry`);
+    const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+    if (!Array.isArray(polygons) || !polygons.length) throw new Error(`${label}: empty geometry`);
+    for (const polygon of polygons) {
+      if (!Array.isArray(polygon) || !polygon.length) throw new Error(`${label}: empty polygon`);
+      for (const ring of polygon) {
+        if (!Array.isArray(ring) || ring.length < 4 || ring.some((point) => !Array.isArray(point) || point.length < 2 || !Number.isFinite(point[0]) || !Number.isFinite(point[1]) || Math.abs(point[0]) > 180 || Math.abs(point[1]) > 90) || ring[0][0] !== ring.at(-1)[0] || ring[0][1] !== ring.at(-1)[1]) throw new Error(`${label}: invalid polygon ring`);
+      }
+    }
+  }
+}

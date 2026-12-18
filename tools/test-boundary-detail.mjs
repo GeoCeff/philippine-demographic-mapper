@@ -30,7 +30,7 @@ const context = vm.createContext({
   render: () => { renders++; }
 });
 context.mapSpatialIndex = { query: () => context.visibleFeatures.map((item) => ({ feature: item })) };
-vm.runInContext(await readFile("src/boundary-detail.js", "utf8"), context);
+for (const file of ["topology", "boundary-detail"]) vm.runInContext(await readFile(`src/${file}.js`, "utf8"), context);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const turn = async () => { await new Promise(setImmediate); await new Promise(setImmediate); };
 
@@ -173,17 +173,18 @@ const loaderScope = { id: "CITY-C1", type: "city", code: "C1", name: "Test city"
 const loaderContext = vm.createContext({ console, Blob, Response, DecompressionStream, AbortController, Uint8Array, crypto: webcrypto,
   state: { boundarySource: "generated", level: "barangay", scopeId: loaderScope.id }, render() {}, getScope: () => loaderScope,
   fetch(url, { signal } = {}) {
-    if (url.endsWith("admin_boundaries.normalized.geojson")) return new Promise((resolve) => adminRequests.push({ resolve, signal }));
+    if (url.endsWith("data/generated/admin.json")) return new Promise((resolve) => adminRequests.push({ resolve, signal }));
     if (url.endsWith("source_metadata.json")) return Promise.resolve(new Response(null, { status: 404 }));
     if (url.endsWith("index.json")) return Promise.resolve({ ok: true, json: async () => ({ scopes: { city: [
-      { code: "C1", path: "barangays/city/C1.geojson", detail: cityA }
+      { code: "C1", path: "barangays/region/0100000000.json", detail: cityA }
     ] } }) });
     requestedScopes.push(url);
     return Promise.resolve(payloads.has(url) ? new Response(payloads.get(url)) : new Response(null, { status: 404 }));
   }
 });
-for (const file of ["boundary-detail", "boundary-loader"]) vm.runInContext(await readFile(`src/${file}.js`, "utf8"), loaderContext);
+for (const file of ["topology", "boundary-detail", "boundary-loader"]) vm.runInContext(await readFile(`src/${file}.js`, "utf8"), loaderContext);
 loaderContext.geoJsonToAdminFeatures = (collection) => collection.features.map((item) => ({ code: item.code || item.properties.source_code }));
+loaderContext.featureInScope = () => true;
 loaderContext.buildBoundaryScopes = () => [loaderScope];
 const loaderNative = loaderContext.loadBoundaryDetail;
 loaderContext.loadBoundaryDetail = (...args) => { const task = loaderNative(...args); scopeTasks.push(task); return task; };
@@ -212,7 +213,7 @@ assert.equal(vm.runInContext('generatedBarangayFeaturesByScope.get("city:C1")[0]
 
 let scopeSignal;
 loaderContext.fetch = (url, { signal } = {}) => {
-  if (url.endsWith("admin_boundaries.normalized.geojson")) return Promise.resolve({ ok: false, status: 503 });
+  if (url.endsWith("data/generated/admin.json")) return Promise.resolve({ ok: false, status: 503 });
   scopeSignal = signal;
   return new Promise((resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
 };

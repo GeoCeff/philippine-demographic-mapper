@@ -3,7 +3,7 @@
 const PROJECT_STATE_KEYS = [
   "mapMode", "categoryGroups", "placeCategories", "hiddenCodes", "isolatedCodes", "isolationLevel",
   "legendColumns", "showInset", "insetCode", "insetPosition", "comparison", "importProvenance",
-  "scopeId", "level", "boundarySource", "palette", "classification", "customThresholds", "bins",
+  "builtInData", "rate", "symbol", "scopeId", "level", "boundarySource", "palette", "classification", "customThresholds", "bins",
   "borderColor", "borderWidth", "missingColor", "highlightColor", "backgroundColor", "transparent",
   "exportWidth", "exportHeight", "layoutTitle", "layoutSubtitle", "sourceNote", "showLayoutText", "projectName",
   "importedRows", "columns", "keyColumn", "valueColumn", "labelColumn", "labelMode", "labelSize",
@@ -126,10 +126,12 @@ function serializeMapSvg() {
     const [x, y, width, height] = viewBox;
     exportSvg.insertBefore(createSvgElement("rect", { x, y, width, height, fill: state.backgroundColor }), exportSvg.firstChild);
   }
+  const borderWidth = borderWidthFor(renderedFeatures, viewBox, state.exportWidth);
+  exportSvg.querySelectorAll(".map-batch").forEach((node) => node.setAttribute("stroke-width", borderWidth));
   exportSvg.querySelectorAll(".map-feature").forEach((node) => {
     node.removeAttribute("tabindex");
     node.removeAttribute("role");
-    for (const path of node.querySelectorAll?.("path") || []) { path.setAttribute("stroke", state.borderColor); path.setAttribute("stroke-width", state.borderWidth); }
+    for (const path of node.querySelectorAll?.("path") || []) { path.setAttribute("stroke", state.borderColor); path.setAttribute("stroke-width", borderWidth); }
   });
   exportSvg.querySelectorAll("[data-editor-only]").forEach((node) => node.remove());
   exportSvg.querySelectorAll("[data-layout-item]").forEach((node) => {
@@ -153,7 +155,8 @@ function fitExportViewBox([x, y, width, height], targetWidth, targetHeight) {
 
 function projectPayload() {
   return JSON.parse(JSON.stringify({
-    version: 2,
+    version: 3,
+    placeList: PLACE_LIST_DATE,
     savedAt: new Date().toISOString(),
     boundaryMetadata: state.boundaryMetadata,
     state: { ...Object.fromEntries(PROJECT_STATE_KEYS.map((key) => [key, state[key]])), camera: captureProjectCamera() }
@@ -234,24 +237,38 @@ async function loadProject(event) {
     el.projectInput.value = "";
     return;
   }
-  const loadedState = [undefined, 1, 2].includes(payload?.version) ? validateProjectState(payload && typeof payload === "object" ? payload.state : null) : null;
-  if (!loadedState) {
+  const loaded = readProjectPayload(payload);
+  if (!loaded) {
     alert("Project file is missing required map settings.");
     el.projectInput.value = "";
     return;
   }
   if (!await confirmDataReplacement({ project: true })) { el.projectInput.value = ""; return; }
+  openProjectSettings(loaded);
+  if (typeof onProjectLoaded === "function") onProjectLoaded(payload, loaded);
+  el.projectInput.value = "";
+}
+
+function openProjectSettings({ settings }) {
   cancelMapGesture?.();
   layoutEditor.enabled = false;
   layoutEditor.selected = "legend";
-  Object.assign(state, loadedState);
+  Object.assign(state, settings);
   resetWorkspaceEdits();
   el.areaFilterInput.value = "";
   mapViewBox = null;
   state.selectedCode = null;
   render();
-  if (typeof onProjectLoaded === "function") onProjectLoaded(payload);
-  el.projectInput.value = "";
+}
+
+// Files saved with the 2023 places (versions 1 and 2) are updated in memory; the file itself is never changed.
+function readProjectPayload(payload, drafts = []) {
+  if (![undefined, 1, 2, 3].includes(payload?.version)) return null;
+  const settings = validateProjectState(payload && typeof payload === "object" ? payload.state : null);
+  if (!settings) return null;
+  if (payload.version === 3) return { settings, drafts, updated: 0, review: [] };
+  const upgraded = upgradeProjectPlaces(settings, drafts);
+  return validateProjectState(upgraded.settings) ? upgraded : null;
 }
 
 function validateProjectState(value) {
@@ -280,6 +297,9 @@ function validateProjectState(value) {
   if (Array.isArray(value.isolatedCodes) && LEVELS.some((level) => level.id === value.isolationLevel)) {
     loaded.isolatedCodes = [...new Set(value.isolatedCodes.filter(validPlaceCode))].slice(0, 50000); loaded.isolationLevel = value.isolationLevel;
   }
+  if (value.builtInData === "population") loaded.builtInData = "population";
+  if (["per1000", "perKm2"].includes(value.rate)) loaded.rate = value.rate;
+  if (value.symbol === "bubbles") loaded.symbol = "bubbles";
   if (Number.isFinite(value.legendColumns)) loaded.legendColumns = clamp(Math.round(value.legendColumns), 1, 4);
   if (typeof value.showInset === "boolean") loaded.showInset = value.showInset;
   if (validPlaceCode(value.insetCode)) loaded.insetCode = value.insetCode;
@@ -425,7 +445,7 @@ function storedZip(files) {
 
 function mapProvenance() {
   const metric = typeof activeMetricDetails === "function" ? activeMetricDetails() : { statistic: state.statisticLabel, unit: state.metricUnit, period: state.metricPeriod, source: state.metricSource, comparison: state.comparison?.enabled ? state.comparison : null };
-  return { scope: state.scopeId, level: state.level, mode: state.mapMode, ...metric, importProvenance: state.importProvenance, boundarySnapshot: state.boundaryMetadata.snapshot || "", boundaryRelease: state.boundaryMetadata.releaseTag || "", boundaryCaveat: state.boundaryMetadata.caveat || "Historical boundaries; incomplete coverage." };
+  return { scope: state.scopeId, level: state.level, mode: state.mapMode, ...metric, importProvenance: state.importProvenance ? { ...state.importProvenance, fileName: undefined, sheetName: undefined } : null, boundarySnapshot: state.boundaryMetadata.snapshot || "", boundaryRelease: state.boundaryMetadata.releaseTag || "", boundaryCaveat: state.boundaryMetadata.caveat || "Borders are approximate." };
 }
 
 function batchMapSvg(features, join) {
@@ -437,12 +457,13 @@ function batchMapSvg(features, join) {
   const metadata = createSvgElement("metadata", {}); metadata.textContent = JSON.stringify(mapProvenance()); svg.appendChild(metadata);
   const defs = createSvgElement("defs", {}); renderCategoryPatterns(defs, viewBox); svg.appendChild(defs);
   if (!state.transparent) svg.appendChild(createSvgElement("rect", { x: viewBox[0], y: viewBox[1], width: viewBox[2], height: viewBox[3], fill: state.backgroundColor }));
-  const scale = buildScale(features, join.valueByCode), groups = new Map();
+  const scale = buildScale(features, join.valueByCode), groups = new Map(), borderWidth = borderWidthFor(features, viewBox, state.exportWidth);
   for (const feature of features) {
     const fill = getFeatureFill(feature, join.valueByCode.get(feature.code), scale);
     if (!groups.has(fill)) groups.set(fill, []); groups.get(fill).push(feature);
   }
-  for (const [fill, members] of groups) svg.appendChild(createSvgElement("path", { d: members.map((feature) => mapGeometryPath(feature, true)).join(" "), fill, "fill-rule": "nonzero", stroke: state.borderColor, "stroke-width": state.borderWidth, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }));
+  for (const [fill, members] of groups) svg.appendChild(createSvgElement("path", { d: members.map((feature) => mapGeometryPath(feature, true)).join(" "), fill, "fill-rule": "nonzero", stroke: state.borderColor, "stroke-width": borderWidth, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }));
+  renderBubbles(features, join, viewBox, svg);
   renderPlaceLabels(features, join, viewBox, svg);
   if (state.showLayoutText) renderLayoutText(viewBox, svg);
   renderMapLegend(scale, features, join, viewBox, svg);
@@ -468,7 +489,7 @@ async function loadBatchBarangays(scope, signal) {
     collection = await response.json();
   }
   if (signal.aborted) throw new DOMException("Export cancelled", "AbortError");
-  const features = geoJsonToAdminFeatures(collection);
+  const features = geoJsonToAdminFeatures(collection).filter((feature) => featureInScope(feature, scope));
   if (!features.length) throw new Error(`No geometry was available for ${scope.name}.`);
   generatedBarangayFeaturesByScope.set(key, features);
   return { key, temporary: true, detail };
@@ -482,7 +503,7 @@ async function exportScopeBatch() {
   const controller = new AbortController(); batchExportJob = controller;
   const settings = JSON.parse(JSON.stringify(Object.fromEntries(PROJECT_STATE_KEYS.map((key) => [key, state[key]])))), selected = state.selectedCode, camera = mapViewBox ? [...mapViewBox] : null, arranging = layoutEditor.enabled;
   const previousApplying = typeof projectSession !== "undefined" ? projectSession.applying : false;
-  const files = [], manifest = { exportedAt: new Date().toISOString(), format: el.exportFormatSelect.value, maps: [], caveat: "Historical, incomplete 2023 boundary data. Each map is fitted separately; scales may differ." };
+  const files = [], manifest = { exportedAt: new Date().toISOString(), format: el.exportFormatSelect.value, maps: [], caveat: "Borders are approximate and are not legal boundaries. Each map is fitted separately; scales may differ." };
   const encoder = new TextEncoder(), format = el.exportFormatSelect.value;
   let bytes = 0;
   el.batchProgressDialog.showModal();

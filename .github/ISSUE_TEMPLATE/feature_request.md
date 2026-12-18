@@ -18,4 +18,4 @@ assignees: ""
 
 ## Data or mapping caveats
 
-<!-- Include source/vintage if relevant. Historical source gaps and current legal boundaries are different concerns. -->
+<!-- Include source/vintage if relevant. The map does not show legal boundaries. -->

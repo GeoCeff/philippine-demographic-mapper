@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import test from "node:test";
 
-const scripts = await Promise.all(["data", "state", "utils", "csv", "export", "ui", "project-session", "app"].map(async (name) => [name, await readFile(`src/${name}.js`, "utf8")]));
+const scripts = await Promise.all(["data", "state", "utils", "place-changes", "csv", "export", "ui", "project-session", "app"].map(async (name) => [name, await readFile(`src/${name}.js`, "utf8")]));
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const tick = () => new Promise(setImmediate);
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }

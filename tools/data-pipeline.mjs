@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
-import { validateCollection } from "./fetch-boundaries.mjs";
-import { writeOutputSet } from "./write-output-set.mjs";
+import { validateCollection, writeOutputSet } from "./write-output-set.mjs";
 
 const DEFAULTS = {
   psgc: "tools/fixtures/psgc_sample.csv",

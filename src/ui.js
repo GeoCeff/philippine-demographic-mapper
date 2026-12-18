@@ -5,6 +5,14 @@ const workspaceUi = {
   drafts: new Map(), isOpen: false, returnFocus: null, focusMap: false, pagePreview: false,
   activeCategoryId: "group-1", categoryPaint: false
 };
+// Each style sets looks only; data, places and text stay as they are.
+const PLAIN_STYLE = { palette: "density", customColors: [], borderColor: "#ffffff", borderWidth: 0.45, missingColor: "#d8ded7", backgroundColor: "#ffffff", transparent: false,
+  layoutTextColor: "#20231f", legendTextColor: "#20231f", legendBackgroundColor: "#ffffff", layoutTextScale: 1, legendScale: 1, exportWidth: 1600, exportHeight: 2000 };
+const STYLE_TEMPLATES = {
+  report: PLAIN_STYLE,
+  slides: { ...PLAIN_STYLE, palette: "cividis", layoutTextScale: 1.4, legendScale: 1.4, exportWidth: 2400, exportHeight: 1800 },
+  print: { ...PLAIN_STYLE, palette: "monoInk", borderColor: "#404740", borderWidth: 0.6, missingColor: "#ffffff", layoutTextColor: "#000000", legendTextColor: "#000000" }
+};
 const workspaceBackgroundInert = new Map();
 let customizationScale = null;
 let areaOptionsIndex = null;
@@ -112,6 +120,16 @@ function bindWorkspaceEvents() {
     "dataKindNotice", "importReviewDetails", "palettePreview", "classificationHelp", "thresholdsField", "binsField", "exportFormatSelect",
     "downloadMapButton", "exportSizeSelect", "customExportSize", "replaceDataDialog", "replaceDialogText",
     "cancelReplaceButton", "saveBeforeReplaceButton", "confirmReplaceButton"]) el[id] = document.getElementById(id);
+  for (const id of ["startChoices", "rateField", "labelSizeField", "legendDetails", "styleTemplateSelect"]) el[id] = document.getElementById(id);
+  document.getElementById("startPopulationButton").addEventListener("click", () => showPopulation("perKm2"));
+  document.getElementById("startImportButton").addEventListener("click", () => { workspaceUi.startDismissed = true; el.startChoices.hidden = true; setActivePanel("data", { focus: true }); });
+  document.getElementById("startCategoriesButton").addEventListener("click", () => { state.mapMode = "categories"; render(); setActivePanel("appearance", { focus: true }); });
+  document.getElementById("closeStartButton").addEventListener("click", () => { workspaceUi.startDismissed = true; el.startChoices.hidden = true; el.fitMapButton.focus(); });
+  el.styleTemplateSelect.addEventListener("change", () => {
+    Object.assign(state, JSON.parse(JSON.stringify(STYLE_TEMPLATES[el.styleTemplateSelect.value] || {})));
+    el.styleTemplateSelect.value = "";
+    render();
+  });
   bindThemePreference();
   bindCategoryControls();
   if (typeof bindMapEditingControls === "function") bindMapEditingControls();
@@ -354,9 +372,12 @@ function syncLayoutControls(forcePosition = false) {
 
 function setActivePanel(name, { open = true, focus = false } = {}) {
   if (!["places", "data", "appearance", "export"].includes(name)) return;
-  if (name !== "appearance" && typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect") setMapEditingTool("inspect");
-  if (name !== "appearance" && workspaceUi.categoryPaint) setCategoryPaint(false);
   if (!workspaceUi.isOpen) workspaceUi.returnFocus = document.activeElement;
+  if (name !== workspaceUi.activePanel && el.pagePreviewInput) {
+    // Exports copy the visible frame, so the export panel shows the map at the page's own shape.
+    workspaceUi.pagePreview = el.pagePreviewInput.checked = name === "export";
+    updatePagePreview();
+  }
   workspaceUi.activePanel = name;
   workspaceUi.editorOpen = false;
   workspaceUi.isOpen = open;
@@ -484,13 +505,20 @@ function renderWorkspace(join, features) {
   el.importReviewDetails.hidden = !state.columns.length;
   el.dataKindNotice.textContent = /illustrative|sample values/i.test(state.sourceNote)
     ? "Illustrative sample numbers, not population observations. Applied place edits take priority."
+    : state.builtInData ? "2024 Census of Population, Philippine Statistics Authority. Area is measured from the map's own shapes. Place edits take priority."
     : state.columns.length ? "Statistics and optional annotations from your CSV. Applied place edits take priority; missing is not zero."
-      : "Add your statistics from a CSV or by editing a place. Boundaries do not include population figures; missing is not zero.";
+      : "Start with the built-in 2024 population, or add your own statistics. Missing is not zero.";
   el.thresholdsField.hidden = state.classification !== "custom";
   el.binsField.hidden = !["equal", "quantile", "natural"].includes(state.classification);
-  el.classificationHelp.textContent = ({ equal: "Split the value range into equally sized intervals.", quantile: "Put a similar number of places in each color group.", natural: "Group similar values by minimizing within-group variation (Jenks). Equal values stay together.",
+  el.classificationHelp.textContent = ({ equal: "Split the value range into equally sized intervals. One very large value can push most places into a single color.", quantile: "Put a similar number of places in each color group.", natural: "Group similar values by minimizing within-group variation (Jenks). Equal values stay together.",
     continuous: "Blend colors gradually from low to high values.", highlight: "Highlight places that have a statistic.", custom: "Enter the values where one color group ends and the next begins." })[state.classification];
   renderCustomizationControls(features, join);
+  if (customizationScale.twoSided) el.classificationHelp.textContent = "Two-sided colors use equal steps with zero in the middle.";
+  const started = state.builtInData || state.columns.length || state.mapMode === "categories" || Object.keys(state.placeOverrides).length || Object.keys(state.placeCategories).length;
+  el.startChoices.hidden = workspaceUi.startDismissed || Boolean(started) || state.generatedBoundaryStatus !== "ready";
+  el.rateField.hidden = state.mapMode === "categories";
+  el.labelSizeField.hidden = state.labelMode === "none";
+  el.legendDetails.hidden = !state.showMapLegend;
   const sizes = { "1600x1600": "square", "1600x2000": "portrait", "2400x1800": "report" };
   const size = sizes[`${state.exportWidth}x${state.exportHeight}`] || "custom";
   if (el.exportSizeSelect.value !== "custom" || size === "custom") el.exportSizeSelect.value = size;
@@ -517,7 +545,7 @@ function renderWorkspace(join, features) {
 function updateBoundaryDetailStatus() {
   if (!el.sourceStatus) return;
   el.sourceStatus.textContent = state.boundarySource === "generated"
-    ? `Historical boundaries: ${state.boundaryMetadata.snapshot?.slice(0, 4) || "dated source"} · Incomplete coverage` : "Demonstration shapes · Not real boundaries";
+    ? `Places: ${state.boundaryMetadata.snapshot ? new Date(`${state.boundaryMetadata.snapshot}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }) : "dated source"} · Borders are approximate` : "Demonstration shapes · Not real boundaries";
   if (state.boundarySource !== "generated" || state.level !== "barangay") return;
   const key = barangayScopeKey(), detail = generatedBarangayDetailStatus.get(key);
   const progress = generatedBarangayDetailProgress.get(key), viewport = viewportBoundaryDetailStatus();

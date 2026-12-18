@@ -4,6 +4,17 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### 2026 places and 2024 census
+
+- Move to PSA's place list of 30 September 2026: the Negros Island Region, Sulu in Region IX and the eight Special Geographic Area towns now match official files. Shapes are 2023 NAMRIA/PSA data with later changes applied by an independent project. Four new barangays still have no published shape.
+- Add 2024 census population and density at every level, rates per 1,000 people or per square kilometer, and bubbles for totals.
+- Correct older codes and lost leading zeros during import review, offer similar names for confirmation, and add city or barangay counts up to a larger level.
+- Open older projects with their place codes and original colors updated in memory, with a list of anything to review. Restoring an older recovery copy first keeps the original under My maps.
+- Add My maps, a starting choice, report/slides/print styles, a Metro Manila inset, a tool picker above the map, arrow-key movement between places, a warning for colors that look alike to color-blind readers, and offline use after the first visit.
+- Fix white borders hiding the nationwide barangay map, the palest color fading into the page, two-sided comparison colors, and exports that were mostly margin. Opening Export now shows the map at the page's own shape.
+- Leave imported file and sheet names out of exported maps, and add a content security policy.
+- Replace three boundary tools and the custom shapefile reader with one builder and one checker. The map package shrinks from about 370 MB to 90 MB.
+
 ### Added
 
 - Add local CSV/XLSX import review with exact code or exact name/parent matching, explicit ambiguity resolution, first/last/exclude duplicate choices, invalid-statistic exclusion and skipped-row acknowledgement before Apply. Preserve blank versus zero and original accepted columns. Add worksheet selection, categorical overlays that retain statistics, and a searchable/paged editable table linked to map selection.

@@ -7,7 +7,7 @@ These are small, illustrative importer fixtures. Their values, including `househ
 - `barangay_values.csv`: example Quezon City barangay rows used by the demonstration fixtures.
 - `match_issues_demo.csv`: intentionally messy rows for testing duplicate, missing, wrong-level, outside-scope, unknown-code, and invalid-value review states.
 
-For real boundaries, choose the area and map level in **Places**, then use **Data → Download CSV template**. That template uses identifiers from the loaded historical source; demonstration codes/names need not match that source. Keep PSGC codes as text so spreadsheet software preserves leading zeros.
+For real boundaries, choose the area and map level in **Places**, then use **Data → Download CSV template**. That template lists the current places and codes; the demonstration codes and names may differ. Keep PSGC codes as text so spreadsheet software preserves leading zeros.
 
 Import your file in **Data**, select the statistic and optional label columns, and inspect **Review import** before interpreting colors. A blank value is missing; numeric zero is a valid value. Use **Metric details and local recovery** to record units, period and source for actual observations.
 

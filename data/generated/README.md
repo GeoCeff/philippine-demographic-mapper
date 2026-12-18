@@ -1,17 +1,11 @@
-# Generated Data
+# Generated map files
 
-This directory is intentionally ignored by git except for this note.
-
-Build small fixture-style outputs in `tools/fixtures/generated`:
+Ignored by Git except for this note.
 
 ```powershell
-npm run data:build
+npm ci
+npm run places:build
+npm run places:check
 ```
 
-Build real open boundaries:
-
-```powershell
-npm run boundaries:full
-```
-
-`npm run boundaries:check` validates the complete existing overview and detail package without changing it.
+`npm run data:build` writes only the small example in `tools/fixtures/generated`.

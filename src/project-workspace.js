@@ -19,8 +19,8 @@ function mergeProjectStates(current, incoming, preference = "current", content =
     if (preferIncoming || !Object.hasOwn(merged.placeCategories, code)) merged.placeCategories[code] = remapped.get(id);
   }
   if (content === "all") {
-    const currentHasValues = current.importedRows.length || Object.values(current.placeOverrides).some((item) => Object.hasOwn(item, "value"));
-    if (currentHasValues && (current.metricUnit !== incoming.metricUnit || current.metricPeriod !== incoming.metricPeriod || current.metricSource !== incoming.metricSource || current.statisticLabel !== incoming.statisticLabel || JSON.stringify(current.comparison) !== JSON.stringify(incoming.comparison))) {
+    const currentHasValues = current.builtInData || current.importedRows.length || Object.values(current.placeOverrides).some((item) => Object.hasOwn(item, "value"));
+    if (currentHasValues && (current.metricUnit !== incoming.metricUnit || current.metricPeriod !== incoming.metricPeriod || current.metricSource !== incoming.metricSource || current.statisticLabel !== incoming.statisticLabel || (current.builtInData || "") !== (incoming.builtInData || "") || (current.rate || "none") !== (incoming.rate || "none") || JSON.stringify(current.comparison) !== JSON.stringify(incoming.comparison))) {
       throw new Error("Statistics have different names, units, periods, sources or comparisons. Merge categories only, or align the metric settings first.");
     }
     if (current.importedRows.length && incoming.importedRows.length && (current.keyColumn !== incoming.keyColumn || current.valueColumn !== incoming.valueColumn || current.labelColumn !== incoming.labelColumn || JSON.stringify([...current.columns].sort()) !== JSON.stringify([...incoming.columns].sort()))) {
@@ -39,7 +39,7 @@ function mergeProjectStates(current, incoming, preference = "current", content =
       for (const key of ["columns", "keyColumn", "valueColumn", "labelColumn"]) merged[key] = JSON.parse(JSON.stringify(incoming[key]));
     }
     if (!currentHasValues) {
-      for (const key of ["statisticLabel", "metricUnit", "metricPeriod", "metricSource", "comparison", "importProvenance"]) merged[key] = JSON.parse(JSON.stringify(incoming[key]));
+      for (const key of ["statisticLabel", "metricUnit", "metricPeriod", "metricSource", "comparison", "importProvenance", "builtInData", "rate"]) if (incoming[key] !== undefined) merged[key] = JSON.parse(JSON.stringify(incoming[key]));
     }
     const currentRows = new Map(merged.importedRows.map((row) => [normalizeCode(row[current.keyColumn]), row]));
     for (const row of incoming.importedRows) {
@@ -72,7 +72,7 @@ async function readProjectCandidate(file) {
   if (!file || file.size > 25_000_000) throw new Error("Choose a JSON project of 25 MB or less.");
   let payload;
   try { payload = JSON.parse(await file.text()); } catch { throw new Error("Project file is not valid JSON."); }
-  const candidate = [undefined, 1, 2].includes(payload?.version) ? validateProjectState(payload?.state) : null;
+  const candidate = readProjectPayload(payload)?.settings;
   if (!candidate) throw new Error("The file does not contain supported, valid map settings.");
   return { payload, candidate };
 }
@@ -89,7 +89,47 @@ function updateMergePreview() {
   } catch (error) { el.mergeProjectError.textContent = error.message; el.applyMergeProjectButton.disabled = true; }
 }
 
+async function renderLocalMaps(message = "") {
+  const maps = await recoveryStore("list").catch(() => null);
+  el.localMapsStatus.textContent = maps ? message : "This browser does not allow local storage. Use Save to download a project file.";
+  el.saveLocalMapButton.disabled = !maps;
+  el.localMapsList.innerHTML = (maps || []).sort((a, b) => b.value.updatedAt.localeCompare(a.value.updatedAt)).map(({ key, value }) => `<li data-map-key="${escapeAttr(key)}"><input type="text" maxlength="160" aria-label="Map name" value="${escapeAttr(value.name)}"><small>${escapeHtml(new Date(value.updatedAt).toLocaleString())}</small><span class="local-map-actions"><button type="button" data-map-action="open">Open</button><button type="button" data-map-action="delete">Delete</button></span></li>`).join("") || "<li>No maps saved here yet.</li>";
+}
+
+function saveLocalMap(payload, name) {
+  return recoveryStore("put", { name: name.slice(0, 160) || "Untitled map", updatedAt: new Date().toISOString(), payload }, `map:${Date.now()}`);
+}
+
+function bindLocalMaps() {
+  for (const id of ["localMapsButton", "localMapsDialog", "localMapsList", "localMapsStatus", "saveLocalMapButton", "closeLocalMapsButton"]) el[id] = document.getElementById(id);
+  el.localMapsButton.addEventListener("click", async () => { await renderLocalMaps(); el.localMapsDialog.showModal(); });
+  el.closeLocalMapsButton.addEventListener("click", () => el.localMapsDialog.close());
+  el.saveLocalMapButton.addEventListener("click", async () => {
+    try { await saveLocalMap(projectPayload(), state.projectName); await renderLocalMaps("Map saved in this browser."); }
+    catch (error) { el.localMapsStatus.textContent = `Could not save here: ${error.message} Use Save to download a project file.`; }
+  });
+  el.localMapsList.addEventListener("change", async (event) => {
+    const key = event.target.closest("[data-map-key]")?.dataset.mapKey, saved = key && await recoveryStore("get", undefined, key);
+    if (saved) { await recoveryStore("put", { ...saved, name: event.target.value.trim().slice(0, 160) || saved.name }, key); await renderLocalMaps("Name changed."); }
+  });
+  el.localMapsList.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-map-action]"), key = button?.closest("[data-map-key]").dataset.mapKey;
+    if (!button) return;
+    if (button.dataset.mapAction === "delete") {
+      if (button.dataset.confirm) { await recoveryStore("delete", undefined, key); await renderLocalMaps("Map deleted."); }
+      else { button.dataset.confirm = "true"; button.textContent = "Delete for good?"; }
+      return;
+    }
+    const saved = await recoveryStore("get", undefined, key), loaded = readProjectPayload(saved?.payload);
+    if (!loaded) { el.localMapsStatus.textContent = "This saved map cannot be read."; return; }
+    el.localMapsDialog.close();
+    if (!await confirmDataReplacement({ project: true })) return;
+    openProjectSettings(loaded); onProjectLoaded(saved.payload, loaded);
+  });
+}
+
 function bindProjectWorkspaceEvents() {
+  bindLocalMaps();
   for (const id of ["mergeProjectButton", "mergeProjectInput", "mergeProjectDialog", "mergeProjectFileName", "mergeProjectSummary", "mergeProjectError", "mergeConflictSelect", "mergeContentSelect", "cancelMergeProjectButton", "applyMergeProjectButton", "projectDropStatus"]) el[id] = document.getElementById(id);
   el.mergeProjectButton.addEventListener("click", () => el.mergeProjectInput.click());
   el.mergeProjectInput.addEventListener("change", async () => {

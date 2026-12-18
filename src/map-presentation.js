@@ -57,20 +57,33 @@ function renderCalloutLabels(features, join, viewBox, target) {
   el.labelStatus.textContent = `${count} callouts shown. Small places are prioritized; choose a smaller scope for more labels.`;
 }
 
+// A region's code covers every place inside it, so Metro Manila can be enlarged as one inset.
+function insetFeatures() {
+  const places = getVisibleFeatures(), own = places.filter((feature) => feature.code === state.insetCode);
+  return own.length ? own : getScope().type === "country" ? places.filter((feature) => feature.regionCode === state.insetCode) : [];
+}
+
+function insetName(records) {
+  return records[0].code === state.insetCode ? records[0].name : state.insetCode === "1300000000" ? "Metro Manila" : records[0].regionName;
+}
+
 function renderMapInset(viewBox, target, join, scale = buildScale(getVisibleFeatures(), join.valueByCode)) {
   if (!state.showInset || !state.insetCode) return;
-  const records = getVisibleFeatures().filter((feature) => feature.code === state.insetCode), feature = records[0];
-  if (!feature || state.hiddenCodes?.includes(feature.code) || Array.isArray(state.isolatedCodes) && state.isolationLevel === state.level && !state.isolatedCodes.includes(feature.code)) return;
+  const records = insetFeatures().filter((feature) => !state.hiddenCodes?.includes(feature.code) && !(Array.isArray(state.isolatedCodes) && state.isolationLevel === state.level && !state.isolatedCodes.includes(feature.code)));
+  if (!records.length) return;
+  const name = insetName(records);
   const bounds = boundsFromFeatures(records);
   const unit = layoutUnitsPerPixel(viewBox), width = Math.min(viewBox[2] * 0.34, 260 * unit), height = width * 0.9, padding = width * 0.05, heading = width * 0.055;
   const x = viewBox[0] + clamp(state.insetPosition?.x ?? 0.72, 0, 1) * (viewBox[2] - width), y = viewBox[1] + clamp(state.insetPosition?.y ?? 0.62, 0, 1) * (viewBox[3] - height);
-  const inset = createSvgElement("g", { class: "map-inset", "pointer-events": "none", "aria-label": `Detail inset: ${feature.name}` });
+  const inset = createSvgElement("g", { class: "map-inset", "pointer-events": "none", "aria-label": `Detail inset: ${name}` });
   inset.appendChild(createSvgElement("rect", { x, y, width, height, rx: padding, fill: state.legendBackgroundColor, stroke: state.legendTextColor, "stroke-width": 0.7, "vector-effect": "non-scaling-stroke" }));
   const title = createSvgElement("text", { x: x + padding, y: y + heading * 1.5, "font-size": heading, fill: state.legendTextColor, "font-family": "Segoe UI, Arial, sans-serif" });
-  title.textContent = `Detail · ${feature.name}`; inset.appendChild(title);
+  title.textContent = name; inset.appendChild(title);
   const box = fitExportViewBox([bounds.minX - bounds.width * 0.05, bounds.minY - bounds.height * 0.05, Math.max(0.000001, bounds.width * 1.1), Math.max(0.000001, bounds.height * 1.1)], width - padding * 2, height - heading * 2.4 - padding);
   const content = createSvgElement("svg", { x: x + padding, y: y + heading * 2.1, width: width - padding * 2, height: height - heading * 2.4 - padding, viewBox: box.join(" "), preserveAspectRatio: "xMidYMid meet" });
   for (const record of records) content.appendChild(createSvgElement("path", { d: mapGeometryPath(record), fill: getFeatureFill(record, join.valueByCode.get(record.code), scale), "fill-rule": "evenodd", stroke: state.borderColor, "stroke-width": state.borderWidth, "vector-effect": "non-scaling-stroke" }));
+  // Same circle sizes as the main map, so one legend explains both.
+  renderBubbles(records, join, viewBox, content, largestBubble(getVisibleFeatures(), join), box[2] / (width - padding * 2));
   inset.appendChild(content); target.appendChild(inset);
 }
 
@@ -87,6 +100,7 @@ function bindPresentationControls() {
   for (const [id, direction] of [["categoryUpButton", -1], ["categoryDownButton", 1]]) el[id].addEventListener("click", () => { if (moveCategoryGroup(workspaceUi.activeCategoryId, direction)) render(); });
   el.legendColumnsInput.addEventListener("change", () => { state.legendColumns = clamp(Math.round(Number(el.legendColumnsInput.value)) || 1, 1, 4); render(); });
   el.showInsetInput.addEventListener("change", () => { state.showInset = el.showInsetInput.checked; render(); });
+  document.getElementById("metroManilaInsetButton").addEventListener("click", () => { state.insetCode = "1300000000"; state.showInset = true; state.insetPosition = { x: 0.03, y: 0.55 }; render(); });
   el.useSelectedInsetButton.addEventListener("click", () => { if (state.selectedCode) { state.insetCode = state.selectedCode; state.showInset = true; render(); } });
   for (const [id, key] of [["insetXInput", "x"], ["insetYInput", "y"]]) el[id].addEventListener("change", () => { state.insetPosition = { ...state.insetPosition, [key]: clamp(Number(el[id].value) || 0, 0, 100) / 100 }; render(); });
   el.printMapButton.addEventListener("click", printMap);
@@ -106,8 +120,8 @@ function syncPresentationControls() {
   el.showInsetInput.checked = state.showInset;
   el.useSelectedInsetButton.disabled = !state.selectedCode;
   el.insetXInput.value = Math.round((state.insetPosition?.x ?? 0.72) * 100); el.insetYInput.value = Math.round((state.insetPosition?.y ?? 0.62) * 100);
-  const feature = state.insetCode ? getVisibleFeatures().find((item) => item.code === state.insetCode) : null;
-  el.insetStatus.textContent = feature ? `Inset: ${feature.name}. Shows the actual loaded geometry.` : state.insetCode ? "The chosen inset is outside this area or map level. Select a place in this map to use a different inset." : "Select a place on the map, return here, then use it as the inset.";
+  const inset = state.insetCode ? insetFeatures() : [];
+  el.insetStatus.textContent = inset.length ? `Inset: ${insetName(inset)}.` : state.insetCode ? "The chosen inset is outside this area or map level. Select a place in this map to use a different inset." : "Select a place on the map, return here, then use it as the inset.";
   const scopeKey = `${state.boundarySource}:${state.scopeId}:${state.level}:${getScopes().length}:${el.batchTypeSelect.value}`;
   if (el.batchScopesSelect.dataset.scopeKey !== scopeKey) { el.batchScopesSelect.dataset.scopeKey = scopeKey; syncBatchScopeOptions(); }
 }

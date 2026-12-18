@@ -25,18 +25,20 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+      - name: Install the pinned map-building tool
+        run: npm ci --ignore-scripts
       - name: Validate the app
         run: npm test
-      - name: Build the pinned Philippine boundary package
-        run: npm run boundaries:full
+      - name: Build and check the pinned map package
+        run: npm run places:build && npm run places:check
       - name: Stage the static app and generated map data
         run: |
           mkdir -p _site/data
-          cp index.html styles.css LICENSE README.md _site/
+          cp index.html styles.css sw.js LICENSE README.md _site/
           cp -R src assets docs _site/
           cp data/source_metadata.json _site/data/
-          cp -R data/reference _site/data/
           cp -R data/generated _site/data/
+          sed -i "s/__VERSION__/${GITHUB_SHA}/" _site/sw.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

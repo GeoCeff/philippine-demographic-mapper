@@ -105,7 +105,7 @@ context.closeWorkspacePanel = () => {};
 const square = (x) => [{ x, y: 0 }, { x: x + 10, y: 0 }, { x: x + 10, y: 10 }, { x, y: 10 }];
 const features = [0, 20].map((x, index) => ({ code: String(index + 1), name: "Place " + index, level: "province", polygons: [square(x)], polygonGroups: [[square(x)]] }));
 const join = { valueByCode: new Map([["1", 10], ["2", 20]]), importedRowByCode: new Map() };
-state.boundarySource = "generated"; state.labelMode = "name"; state.showMapLegend = true; state.transparent = false;
+state.boundarySource = "generated"; state.labelMode = "name"; state.showMapLegend = true; state.transparent = false; state.layoutSubtitle = "A subtitle";
 let fullRenders = 0;
 context.render = () => { fullRenders++; };
 context.renderMap(features, join);

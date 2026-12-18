@@ -9,6 +9,18 @@ function formatNumber(value, precision = typeof state === "undefined" ? "auto" :
   return new Intl.NumberFormat("en-US", options).format(value);
 }
 
+// Borders fade out when places are only a few pixels wide, so they never cover the colors.
+function borderWidthFor(features, viewBox, pixelWidth) {
+  const scale = pixelWidth / viewBox[2], step = Math.max(1, Math.floor(features.length / 400)), sizes = [];
+  for (let index = 0; index < features.length; index += step) {
+    const { bounds } = cachedFeatureGeometry(features[index]);
+    if (bounds.maxX >= viewBox[0] && bounds.minX <= viewBox[0] + viewBox[2] && bounds.maxY >= viewBox[1] && bounds.minY <= viewBox[1] + viewBox[3]) sizes.push(Math.sqrt(bounds.width * bounds.height) * scale);
+  }
+  if (!sizes.length) return state.borderWidth;
+  const typical = sizes.sort((a, b) => a - b)[Math.floor(sizes.length / 2)];
+  return Math.round(state.borderWidth * clamp((typical - 2) / 8, 0, 1) * 1000) / 1000;
+}
+
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }

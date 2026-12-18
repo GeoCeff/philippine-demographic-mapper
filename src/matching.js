@@ -92,7 +92,7 @@ function buildJoin() {
         rowNumber,
         code,
         valueText,
-        detail: "No mapped place has this code. Check the place code and boundary coverage."
+        detail: PLACE_CHANGES.split[code] || PLACE_CHANGES.merged[code] || (generatedMissingShapes.has(code) ? "This is a real barangay, but no official map shape has been published for it." : "No place in the current PSA list has this code.")
       });
       unmatchedRows.push(issue);
       issueRows.push(issue);
@@ -158,6 +158,8 @@ function buildJoin() {
     mappedRowsByCode.set(code, item);
   });
 
+  if (state.builtInData === "population") for (const feature of byCode.values()) if (feature.population !== null && featureInScope(feature, scope)) valueByCode.set(feature.code, feature.population);
+
   let manualCount = 0;
   for (const [code, override] of Object.entries(state.placeOverrides || {})) {
     const feature = byCode.get(code);
@@ -174,7 +176,14 @@ function buildJoin() {
       }
     }
   }
-  return { valueByCode, matchedRows, mappedRows: [...mappedRowsByCode.values()], importedRowByCode, unmatchedRows, duplicateRows, invalidValueRows, issueRows, manualCount };
+  const rawValueByCode = new Map(valueByCode);
+  if (state.rate !== "none" && !state.comparison?.enabled && state.mapMode !== "categories") {
+    for (const [code, value] of rawValueByCode) {
+      const feature = byCode.get(code), divisor = state.rate === "per1000" ? feature.population / 1000 : feature.areaKm2;
+      if (divisor > 0) valueByCode.set(code, value / divisor); else valueByCode.delete(code);
+    }
+  }
+  return { valueByCode, rawValueByCode, matchedRows, mappedRows: [...mappedRowsByCode.values()], importedRowByCode, unmatchedRows, duplicateRows, invalidValueRows, issueRows, manualCount };
 }
 
 function countImportedCodes() {
@@ -216,7 +225,7 @@ function featurePath(feature) {
 
 function placeParents(feature) {
   const city = feature.level === "city" ? feature : feature.level === "barangay" ? featureByCode(feature.cityCode) : null;
-  const independent = ["highly_urbanized_city", "independent_component_city"].includes(city?.adminType);
+  const independent = isIndependentCity(city);
   return [
     ["Region", feature.level !== "region" ? feature.regionName : ""],
     ["Province", ["city", "barangay"].includes(feature.level) && !independent ? feature.provinceName : ""],
@@ -225,7 +234,7 @@ function placeParents(feature) {
 }
 
 function placeTypeLabel(feature) {
-  return ({ municipality: "Municipality", component_city: "Component city", highly_urbanized_city: "Highly urbanized city",
+  return ({ special_geographic_area: "Special geographic area", municipality: "Municipality", component_city: "Component city", highly_urbanized_city: "Highly urbanized city",
     independent_component_city: "Independent component city" })[feature.adminType]
     || ({ region: "Region", province: "Province", city: "City / municipality", barangay: "Barangay" })[feature.level] || levelLabel(feature.level);
 }
@@ -238,9 +247,13 @@ function getVisibleFeatures() {
   return index.visible.features;
 }
 
+// Cities outside any province's count: they appear beside provinces so the map has no gaps.
+function isIndependentCity(feature) {
+  return Boolean(feature?.independent) || ["highly_urbanized_city", "independent_component_city"].includes(feature?.adminType);
+}
+
 function featureMatchesLevel(feature, level) {
-  return feature.level === level || (level === "province" && feature.level === "city" &&
-    ["highly_urbanized_city", "independent_component_city"].includes(feature.adminType));
+  return feature.level === level || (level === "province" && feature.level === "city" && isIndependentCity(feature));
 }
 
 function featureInScope(feature, scope) {

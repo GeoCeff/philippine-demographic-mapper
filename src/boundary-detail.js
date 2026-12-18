@@ -72,7 +72,7 @@ function maybeLoadViewportBoundaryDetail() {
 }
 
 function validBoundaryDetail(descriptor) {
-  return descriptor && /^barangays\/detail\/city\/[\w-]+\.geojson\.gz$/.test(descriptor.path)
+  return descriptor && /^barangays\/detail\/city\/[\w-]+\.(?:geo)?json\.gz$/.test(descriptor.path)
     && /^[a-f0-9]{64}$/.test(descriptor.sha256) && Number.isSafeInteger(descriptor.bytes) && descriptor.bytes > 0 && descriptor.bytes <= 50_000_000
     && Number.isSafeInteger(descriptor.features) && descriptor.features > 0 && descriptor.features <= 5000;
 }
@@ -94,8 +94,9 @@ async function loadBoundaryDetail(descriptor, scope, { signal, onProgress } = {}
       const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((value) => value.toString(16).padStart(2, "0")).join("");
       signal?.throwIfAborted();
       if (digest !== item.sha256) throw new Error("Detailed boundary checksum mismatch");
-      const collection = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"), { signal })).json();
+      let collection = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"), { signal })).json();
       signal?.throwIfAborted();
+      if (collection.type === "Topology") collection = { type: "FeatureCollection", features: topologyFeatures(collection) };
       if (collection.type !== "FeatureCollection" || collection.features?.length !== item.features) throw new Error("Detailed boundary count mismatch");
       results[index] = collection.features;
       onProgress?.(++completed, paths.length);

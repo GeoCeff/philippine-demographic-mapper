@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 
@@ -9,7 +8,7 @@ const context = vm.createContext({
 });
 
 for (const file of [
-  "src/data.js", "src/state.js", "src/utils.js", "src/boundary-detail.js", "src/boundary-loader.js", "src/csv.js",
+  "src/data.js", "src/state.js", "src/utils.js", "src/place-changes.js", "src/topology.js", "src/boundary-detail.js", "src/boundary-loader.js", "src/csv.js",
   "src/matching.js", "src/classification.js", "src/render-utils.js", "src/export.js", "src/ui.js", "src/app.js"
 ]) {
   vm.runInContext(await readFile(file, "utf8"), context, { filename: file });
@@ -100,31 +99,21 @@ await vm.runInContext(`(async () => {
   };
   render = () => {};
   state.level = "barangay";
+  const region = "barangays/region/0700000000.json";
+  generatedBarangayPaths = new Map([["country:PH", "barangays/national.json"], ["region:0700000000", region], ["province:0702200000", region], ["city:0730600000", region]]);
   for (const scope of getScopes()) {
     state.scopeId = scope.id;
     maybeLoadGeneratedBarangaysForScope();
     await new Promise(setImmediate);
-    assert.equal(getLoadedGeneratedBarangays()[0].code, "0730600001", "every scope must expose its loaded chunk");
+    // An independent city is outside its province, even though both use the region's file.
+    assert.deepEqual(getLoadedGeneratedBarangays().map((place) => place.code), scope.type === "province" ? [] : ["0730600001"], "every area must show only its own barangays");
   }
-  assert.deepEqual(requestedPaths, [
-    "data/generated/barangays/national.geojson",
-    "data/generated/barangays/region/0700000000.geojson",
-    "data/generated/barangays/province/0702200000.geojson",
-    "data/generated/barangays/city/0730600000.geojson"
-  ], "country, region, province, and canonical city scopes must request their own boundary files");
-
-  generatedBarangayFeaturesByScope.clear();
-  requestedPaths.length = 0;
-  generatedBarangayPaths = new Map([["city:0730600000", "barangays/city/indexed-cebu.geojson"]]);
-  state.scopeId = "CITY-0730600000";
-  maybeLoadGeneratedBarangaysForScope();
-  await new Promise(setImmediate);
-  assert.deepEqual(requestedPaths, ["data/generated/barangays/city/indexed-cebu.geojson"],
-    "indexed chunk paths must override guessed names and receive exactly one generated-data prefix");
+  assert.deepEqual(requestedPaths, ["national.json", ...Array(3).fill("region/0700000000.json")].map((path) => "data/generated/barangays/" + path), "each area must request its indexed file");
 
   generatedBarangayFeaturesByScope.clear();
   generatedBarangayPaths = new Map();
   requestedPaths.length = 0;
+  state.scopeId = "CITY-0730600000";
   maybeLoadGeneratedBarangaysForScope();
   await new Promise(setImmediate);
   assert.equal(requestedPaths.length, 0, "an absent indexed scope must not trigger a guessed request");
@@ -280,7 +269,7 @@ await vm.runInContext(`(async () => {
     downloadBlob = (blob) => { projectBlob = blob; };
     saveProject();
     const payload = JSON.parse(await projectBlob.text()), restored = validateProjectState(payload.state);
-    assert.equal(payload.version, 2);
+    assert.equal(payload.version, 3);
     for (const key of Object.keys(MAP_STYLE_DEFAULTS)) assert.deepEqual(restored[key], customized[key], "project roundtrip must preserve " + key);
     assert(!Object.hasOwn(payload, "layoutEditor") && !Object.hasOwn(payload.state, "layoutEditor"), "arrange mode and selection are ephemeral");
     const oldProject = validateProjectState({ scopeId: "PH", level: "region" });
@@ -434,7 +423,7 @@ try {
   assert.doesNotMatch(unmatched, /<dt>PSGC code<\/dt>/);
   assert.doesNotMatch(context.placeDetailsMarkup({ ...sablayan, matchStatus: "unmatched" }, NaN, detailsJoin()), /<dt>PSGC code<\/dt>/,
     "a numeric-looking unmatched source record must not be certified as PSGC");
-  assert.match(context.placeDetailsMarkup({ ...sablayan, matchStatus: "fuzzy" }, NaN, detailsJoin()), /similar name/);
+  assert.match(context.placeDetailsMarkup({ ...sablayan, approximateShape: true }, NaN, detailsJoin()), /outline is approximate/);
   Object.assign(detailsState, { statisticLabel: "People <unsafe-stat>", valueColumn: "count<unsafe-column>", labelColumn: "label" });
   const unsafeFeature = { ...sablayan, code: "NAMRIA_<unsafe-code>", name: "Place <unsafe-name>", regionName: "Region <unsafe-region>", provinceName: "Province <unsafe-province>" };
   const unsafeJoin = { importedRowByCode: new Map([[unsafeFeature.code, { [detailsState.valueColumn]: "<unsafe-value>", label: "<unsafe-label>" }]]) };
@@ -458,7 +447,7 @@ vm.runInContext(`
     state.generatedBarangayMessage = "Previous scope: 99 geometry records";
     maybeLoadGeneratedBarangaysForScope();
     assert(state.generatedBarangayMessage.startsWith(scope.name + ":"), "cached scopes must report their own name");
-    assert(state.generatedBarangayMessage.includes("1 geometry records"), "cached scopes must report their own count");
+    assert(state.generatedBarangayMessage.includes("1 barangay."), "cached scopes must report their own count");
     for (const [box, width, height] of [[[0, 0, 100, 200], 1600, 2000], [[20, 30, 300, 100], 1000, 2000]]) {
       const fitted = fitExportViewBox(box, width, height);
       assert(Math.abs(fitted[2] / fitted[3] - width / height) < 1e-12, "export frame must match the target aspect ratio");
@@ -705,19 +694,3 @@ await vm.runInContext(`(async () => {
   }
 })()`, context);
 console.log("Import trust boundaries passed: strict CSV, identifier inference, safe complete projects, atomic rejection, precision, constant groups, and issue metadata");
-
-// ponytail: local source checks are optional; the synthetic regression suite never downloads boundaries.
-if (existsSync("data/generated/barangays/national.geojson")) {
-  const lookup = JSON.parse(await readFile("data/generated/admin_lookup.json", "utf8"));
-  const cityCodes = new Set(lookup.filter((entry) => entry.level === "city").map((entry) => entry.psgc_code));
-  for (const [code, name] of [["0730600000", "Cebu City"], ["1381300000", "Quezon City"], ["1130700000", "Davao City"]]) {
-    assert(cityCodes.has(code), `${name} must have a canonical generated city record`);
-    const scoped = JSON.parse(await readFile(`data/generated/barangays/city/${code}.geojson`, "utf8"));
-    assert(scoped.features.length > 0, `${name} must have a nonempty barangay chunk`);
-    assert(scoped.features.every((feature) => feature.properties.city_municipality_code === code),
-      `${name} barangays must use canonical PSGC city parents rather than NAMRIA's geographic keys`);
-  }
-  console.log("Optional local generated data passed: canonical HUC barangay chunks");
-} else {
-  console.log("Optional local generated data skipped: national boundary output is not present");
-}

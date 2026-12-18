@@ -4,7 +4,7 @@
 
 const projectSession = { ready: false, timer: null, history: [], cursor: -1, signature: "", cameraSignature: "", durableSignature: "", dirty: false, recoveryOk: false, pending: false, applying: false, message: "", storedSource: null, write: Promise.resolve(), revision: 0 };
 
-function recoveryStore(action, value) {
+function recoveryStore(action, value, key = "recovery") {
   return new Promise((resolve, reject) => {
     if (!window.indexedDB) { reject(new Error("Local recovery is unavailable. Save a project file.")); return; }
     const request = window.indexedDB.open("philippine-demographic-mapper", 1);
@@ -14,10 +14,12 @@ function recoveryStore(action, value) {
     request.onsuccess = () => {
       const db = request.result;
       try {
-      const transaction = db.transaction("projects", action === "get" ? "readonly" : "readwrite");
+      const transaction = db.transaction("projects", ["get", "list"].includes(action) ? "readonly" : "readwrite");
       const store = transaction.objectStore("projects");
-      const operation = action === "get" ? store.get("recovery") : action === "put" ? store.put(value, "recovery") : store.delete("recovery");
-      transaction.oncomplete = () => { db.close(); resolve(operation.result); };
+      const found = [];
+      const operation = action === "get" ? store.get(key) : action === "put" ? store.put(value, key) : action === "list" ? store.openCursor(IDBKeyRange.bound("map:", "map:\uffff")) : store.delete(key);
+      if (action === "list") operation.onsuccess = () => { const cursor = operation.result; if (cursor) { found.push({ key: cursor.key, value: cursor.value }); cursor.continue(); } };
+      transaction.oncomplete = () => { db.close(); resolve(action === "list" ? found : operation.result); };
       transaction.onerror = transaction.onabort = () => { db.close(); reject(transaction.error || new Error("Could not save local recovery.")); };
       } catch (error) { db.close(); reject(error); }
     };
@@ -135,14 +137,19 @@ async function initializeProjectSession() {
   projectSession.cursor = projectSession.history.length - 1;
   projectSession.dirty = initialSignature !== currentSignature;
   projectSession.ready = true;
-  if (saved && validateProjectState(saved.payload?.state)) {
+  const savedDrafts = Array.isArray(saved?.drafts) ? saved.drafts.filter((entry) => Array.isArray(entry) && entry.length === 2) : [];
+  const restored = saved && readProjectPayload(saved.payload, savedDrafts);
+  if (restored) {
     projectSession.ready = false;
     el.recoveryProjectName.textContent = `${saved.payload.state.projectName || "Untitled map"} · ${new Date(saved.updatedAt).toLocaleString()}`;
     el.recoveryDialog.showModal();
     el.restoreRecoveryButton.onclick = async () => {
-      applySessionState(saved.payload.state, Array.isArray(saved.drafts) ? saved.drafts.filter((entry) => Array.isArray(entry) && entry.length === 2) : []);
-      projectSession.storedSource = saved.payload.boundaryMetadata;
+      // Restoring replaces the recovery copy, so a map made with the older places is kept under My maps first.
+      if (restored.updated || restored.review.length) await saveLocalMap(saved.payload, `${restored.settings.projectName} (before the 2026 places)`).catch(() => {});
+      applySessionState(restored.settings, restored.drafts);
+      projectSession.storedSource = saved.payload.version === 3 ? saved.payload.boundaryMetadata : null;
       el.recoveryDialog.close();
+      showPlaceUpdates(restored);
       projectSession.ready = true;
       await flushProjectSession();
     };
@@ -249,13 +256,21 @@ function syncProjectWorkspace() {
   el.borderPresetSelect.value = presets[`${state.borderColor}:${state.borderWidth}`] || "custom";
   updatePagePreview();
   const source = projectSession.storedSource;
-  const different = source && (source.snapshot !== state.boundaryMetadata.snapshot || source.releaseTag !== state.boundaryMetadata.releaseTag || source.namriaVersion !== state.boundaryMetadata.namriaVersion || source.detailVersion !== state.boundaryMetadata.detailVersion);
+  const different = source && (source.snapshot !== state.boundaryMetadata.snapshot || source.releaseTag !== state.boundaryMetadata.releaseTag || source.namriaVersion !== state.boundaryMetadata.namriaVersion);
   el.sourceVersionNotice.hidden = !different;
   el.sourceVersionNotice.textContent = different ? `Project source: ${[source.snapshot, source.releaseTag].filter(Boolean).join(" · ") || "another boundary source"}. Installed: ${[state.boundaryMetadata.snapshot, state.boundaryMetadata.releaseTag].filter(Boolean).join(" · ") || "unavailable"}. Review place matches and framing.` : "";
 }
 
-function onProjectLoaded(payload) {
-  projectSession.storedSource = payload.boundaryMetadata;
+function showPlaceUpdates({ updated, review }) {
+  if (!updated && !review.length) return;
+  document.getElementById("placeUpdateSummary").textContent = `This map was made with the 2023 place list. ${updated ? `${updated.toLocaleString()} place codes were updated to the September 2026 list. ` : ""}Your numbers did not change, and the saved file was not touched.`;
+  document.getElementById("placeUpdateReview").replaceChildren(...review.map((text) => { const item = document.createElement("li"); item.textContent = text; return item; }));
+  document.getElementById("placeUpdateDialog").showModal();
+}
+
+function onProjectLoaded(payload, loaded) {
+  projectSession.storedSource = payload.version === 3 ? payload.boundaryMetadata : null;
+  if (loaded) showPlaceUpdates(loaded);
   queueProjectSession();
   syncProjectWorkspace();
 }

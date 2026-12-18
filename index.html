@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Create Philippine choropleth maps from PSGC CSV data. Customize labels, colors and legends, recover local projects, and export SVG/PNG. Historical 2023 boundaries.">
+    <meta name="description" content="Create Philippine choropleth maps from PSGC CSV data. Customize labels, colors and legends, and export SVG or PNG. Uses the September 2026 place list and includes 2024 census population.">
     <meta name="application-name" content="Philippine Demographic Mapper">
     <meta property="og:title" content="Philippine Demographic Mapper">
-    <meta property="og:description" content="A local-first map editor with barangay boundaries, custom legends, recovery, and SVG/PNG export. Historical 2023 data.">
+    <meta property="og:description" content="A local-first map editor with barangay boundaries, built-in 2024 population, and SVG/PNG export. Uses the September 2026 place list.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://geoceff.github.io/philippine-demographic-mapper/">
     <meta property="og:image" content="https://geoceff.github.io/philippine-demographic-mapper/docs/images/editor-desktop.png">
@@ -14,11 +14,15 @@
     <meta name="twitter:card" content="summary_large_image">
     <title>Philippine Map Maker</title>
     <meta name="color-scheme" content="light dark">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
     <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="styles.css">
     <script src="src/data.js" defer></script>
     <script src="src/state.js" defer></script>
     <script src="src/utils.js" defer></script>
+    <script src="src/place-changes.js" defer></script>
+    <script src="src/topology.js" defer></script>
     <script src="src/boundary-detail.js" defer></script>
     <script src="src/boundary-loader.js" defer></script>
     <script src="src/csv.js" defer></script>
@@ -33,8 +37,8 @@
     <script src="src/project-session.js" defer></script>
     <script src="src/data-workspace.js" defer></script>
     <script src="src/project-workspace.js" defer></script>
-    <script src="src/geography-reference.js" defer></script>
     <script src="src/app.js" defer></script>
+    <script src="src/offline.js" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -51,6 +55,7 @@
         </label>
         <label class="theme-control"><span class="visually-hidden">Interface theme</span><select id="themeSelect" aria-label="Interface theme" title="Interface theme; map and export colors stay as you set them"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
         <nav class="project-actions" aria-label="Project actions">
+          <button id="localMapsButton" type="button" title="Maps saved in this browser">My maps</button>
           <button id="loadProjectButton" type="button" title="Open an editable project file">Open</button>
           <button id="mergeProjectButton" type="button" title="Review and combine another project's categories or statistics">Merge</button>
           <button id="saveProjectButton" type="button" title="Save an editable project file">Save</button>
@@ -97,11 +102,12 @@
                 <summary>Advanced and sample maps</summary>
                 <div class="disclosure-content">
                   <label class="field"><span>Boundary source</span><select id="boundarySourceSelect">
-                    <option value="generated">Real Philippine boundaries · 2023</option>
+                    <option value="generated">Philippine places · September 2026</option>
                     <option value="fixture">Simplified sample shapes</option>
                   </select></label>
                   <p class="note">Sample maps use demonstration shapes and made-up values.</p>
                   <div class="stacked-actions" aria-label="Demonstration maps">
+                    <button id="loadExampleValues" type="button">Made-up numbers for this map</button>
                     <button id="loadRegionSample" type="button">Region sample map</button>
                     <button id="loadProvinceSample" type="button">Province sample map</button>
                     <button id="loadBarangaySample" type="button">Barangay sample map</button>
@@ -112,22 +118,24 @@
 
             <section id="panel-data" class="task-panel" role="tabpanel" aria-labelledby="tab-data" tabindex="0" hidden>
               <p class="panel-intro"><span class="eyebrow">02 — Statistics</span>Give your map meaning.</p>
-              <p class="note">Import CSV or XLSX statistics and categories, with place codes or reviewed exact names and parent areas. Keep leading zeros in place codes. Files are read locally; formulas are not calculated.</p>
+              <p class="note">Import CSV or XLSX statistics and categories, with place codes or names. Older codes, and codes that lost a leading zero, are corrected for you to review. Files are read locally; formulas are not calculated.</p>
               <div id="dataDropZone" class="stacked-actions" aria-label="Drop one CSV or XLSX file here">
                 <button id="downloadTemplateButton" type="button">Download CSV template</button>
                 <label class="file-upload primary-button"><span>Import CSV or XLSX</span><input id="csvInput" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Import CSV or XLSX"></label>
-                <button id="loadExampleValues" type="button">Try sample data</button>
+                <button id="loadDensityButton" type="button">Show 2024 population density</button>
+                <button id="loadPopulationButton" type="button">Show 2024 population</button>
               </div>
               <p id="dataWorkspaceStatus" class="note" role="status" aria-live="polite"></p>
               <div id="pendingImportControls" class="field-group" hidden>
                 <h3>Review before applying</h3>
-                <p class="note">The first row contains column names. XLSX values use displayed text (including formatted leading zeros); zeros already removed in Excel cannot be recovered. Cached formula results may be stale: recalculate and save in Excel first. Limit: 25 MB, 50,000 rows, 128 columns and 1 million cells.</p>
+                <p class="note">The first row contains column names. XLSX values use displayed text (including formatted leading zeros). Cached formula results may be stale: recalculate and save in Excel first. Limit: 25 MB, 50,000 rows, 128 columns and 1 million cells.</p>
                 <label class="field"><span>Worksheet</span><select id="importSheetSelect"></select></label>
-                <label class="field"><span>Match places by</span><select id="importMatchModeSelect" data-import-setting="matchMode"><option value="code">Exact place code</option><option value="name">Exact name, with parent context</option></select></label>
+                <label class="field"><span>Match places by</span><select id="importMatchModeSelect" data-import-setting="matchMode"><option value="code">Exact place code</option><option value="name">Place name, with parent area</option></select></label>
                 <label class="field"><span>Place identifier column</span><select id="importKeySelect" data-import-setting="keyColumn"></select></label>
                 <label id="importParentField" class="field"><span>Parent name or code column (recommended)</span><select id="importParentSelect" data-import-setting="parentColumn"></select></label>
                 <label class="field"><span>Import as</span><select id="importDataModeSelect" data-import-setting="mode"><option value="numeric">Statistics · replace source data</option><option value="category">Category overlay · keep statistics</option></select></label>
                 <label id="importValueField" class="field"><span>Statistic column</span><select id="importValueSelect" data-import-setting="valueColumn"></select></label>
+                <label id="importCombineField" class="field" hidden><span>This file has smaller places than your map</span><select id="importCombineSelect" data-import-setting="combine"><option value="none">Match only this map level</option><option value="sum">Add them up (counts only, not rates or percentages)</option></select></label>
                 <label id="importCategoryField" class="field"><span>Category names column</span><select id="importCategorySelect" data-import-setting="categoryColumn"></select></label>
                 <label class="field"><span>Repeated matched places</span><select id="importDuplicateSelect" data-import-setting="duplicates"><option value="exclude">Exclude all repeated places</option><option value="first">Keep the first row (explicit choice)</option><option value="last">Keep the last row (explicit choice)</option></select></label>
                 <p id="pendingImportSummary" class="note" role="status"></p>
@@ -138,8 +146,10 @@
                 <button id="downloadImportReviewButton" type="button">Download complete matching review</button>
               </div>
               <p id="importProvenanceNotice" class="note"></p>
-              <p id="dataKindNotice" class="note">No data added yet. Sample numbers are illustrative, not demographic observations.</p>
+              <p id="dataKindNotice" class="note">No data added yet.</p>
               <label class="field"><span>Statistic name</span><input id="statisticLabelInput" type="text" value="Value" maxlength="60" placeholder="e.g. Population density" aria-describedby="statisticNameHelp"></label>
+              <label id="rateField" class="field"><span>Show as</span><select id="rateSelect" aria-describedby="rateNotice"><option value="none">The number itself</option><option value="per1000">Per 1,000 people (2024 census)</option><option value="perKm2">Per square kilometer</option></select></label>
+              <p id="rateNotice" class="note" role="status"></p>
               <details class="more-options"><summary>Metric details and local recovery</summary><div class="disclosure-content">
               <label class="field"><span>Unit</span><input id="metricUnitInput" type="text" maxlength="60" placeholder="e.g. people/km²"></label>
               <label class="field"><span>Reference period</span><input id="metricPeriodInput" type="text" maxlength="60" placeholder="e.g. 2025 census"></label>
@@ -192,11 +202,11 @@
             <section id="panel-appearance" class="task-panel" role="tabpanel" aria-labelledby="tab-appearance" tabindex="0" hidden>
               <p class="panel-intro"><span class="eyebrow">03 — Design</span>Make it your own.</p>
               <label class="field"><span>Map colors</span><select id="mapModeSelect"><option value="statistics">Statistics</option><option value="categories">Categories · color places by hand</option></select></label>
-              <details class="more-options" open>
-                <summary>Map tools and selection</summary>
+              <label class="field"><span>Apply a style</span><select id="styleTemplateSelect"><option value="">Choose a style…</option><option value="report">Report</option><option value="slides">Slides · larger text</option><option value="print">Black-and-white print</option></select></label>
+              <details class="more-options">
+                <summary>Select, hide or isolate places</summary>
                 <div class="disclosure-content">
-                  <label class="field"><span>Map tool</span><select id="mapToolSelect"><option value="inspect">Inspect places</option><option value="paint">Paint active category</option><option value="erase">Erase category assignment</option><option value="eyedropper">Pick category from map</option><option value="select">Select multiple places</option><option value="rectangle">Rectangle selection</option><option value="lasso">Lasso selection</option></select></label>
-                  <p class="note">Paint, erase and pick category use Categories mode. Selection tools keep your data unchanged. Rectangle/lasso select places by their map center; the list reaches small islands. Escape returns to Inspect.</p>
+                  <p class="note">Choose a tool above the map. Paint, erase and pick category use Categories mode. Selection tools keep your data unchanged. Rectangle/lasso select places by their map center; the list reaches small islands. Escape returns to Inspect.</p>
                   <p id="bulkStatus" class="note" role="status"></p>
                   <div class="export-grid"><button id="selectAllPlacesButton" type="button">Select all in area</button><button id="clearBulkSelectionButton" type="button">Clear selection</button></div>
                   <label class="field"><span>Parent area</span><select id="bulkParentSelect"></select></label>
@@ -224,6 +234,7 @@
                 <p id="categoryStatus" class="note" role="status"></p>
               </div>
               <div id="statisticsColors" class="field-group">
+                <label class="field"><span>Show numbers as</span><select id="symbolSelect"><option value="fill">Shaded places · best for rates</option><option value="bubbles">Bubbles · best for totals</option></select></label>
                 <label class="field"><span>Color palette</span><select id="paletteSelect"></select></label>
                 <div id="palettePreview" class="palette-preview" aria-hidden="true"></div>
                 <label class="toggle"><input id="reverseColorsInput" type="checkbox"><span>Reverse colors</span></label>
@@ -234,10 +245,10 @@
                 <option value="custom">Custom labels only</option>
                 <option value="callout">Small-place callouts</option>
               </select></label>
-              <label class="field range-field"><span>Label size</span><input id="labelSizeInput" type="range" min="6" max="24" value="10"></label>
+              <label id="labelSizeField" class="field range-field"><span>Label size</span><input id="labelSizeInput" type="range" min="6" max="24" value="10"></label>
               <label class="toggle"><input id="showMapLegendInput" type="checkbox" checked><span>Show legend on map and exports</span></label>
               <p id="labelStatus" class="note">Dense labels may be hidden. Zoom in or select a place to see more.</p>
-              <details class="more-options">
+              <details id="legendDetails" class="more-options">
                 <summary>Legend</summary>
                 <div class="disclosure-content">
                   <label class="field"><span>Legend title</span><input id="legendTitleInput" type="text" maxlength="160" placeholder="Use statistic name"></label>
@@ -264,8 +275,8 @@
                 <summary>Map text and layout</summary>
                 <div class="disclosure-content">
                   <label class="field"><span>Map title</span><input id="layoutTitleInput" type="text" value="Philippines by province" maxlength="240"></label>
-                  <label class="field"><span>Subtitle</span><input id="layoutSubtitleInput" type="text" value="Add your statistics by place code" maxlength="500"></label>
-                  <label class="field"><span>Source note</span><textarea id="sourceNoteInput" rows="3" maxlength="2000">Boundaries: PSA / NAMRIA, 2023 snapshot. Historical coverage gaps apply.</textarea></label>
+                  <label class="field"><span>Subtitle</span><input id="layoutSubtitleInput" type="text" value="" maxlength="500"></label>
+                  <label class="field"><span>Source note</span><textarea id="sourceNoteInput" rows="3" maxlength="2000">Boundaries: PSA / NAMRIA via OCHA, places as of September 2026. Borders are approximate.</textarea></label>
                   <label class="toggle"><input id="showLayoutTextInput" type="checkbox" checked><span>Show title and source note</span></label>
                   <label class="field color-field"><span>Title and source text color</span><input id="layoutTextColorInput" type="color" value="#20231f"></label>
                   <label class="field range-field"><span>Title and source text size <output id="layoutTextScaleOutput" for="layoutTextScaleInput">1.0×</output></span><input id="layoutTextScaleInput" type="range" min="0.5" max="2" step="0.1" value="1"></label>
@@ -279,7 +290,8 @@
                   <button id="applyLayoutPresetButton" type="button">Apply position preset</button>
                   <button id="resetLayoutButton" type="button">Reset layout positions</button>
                   <p class="note">Outside Arrange mode, dragging pans the map. Layout positions are kept in saved projects and map downloads.</p>
-                  <label class="toggle"><input id="showInsetInput" type="checkbox"><span>Show a selected-place detail inset</span></label>
+                  <label class="toggle"><input id="showInsetInput" type="checkbox"><span>Show an enlarged inset</span></label>
+                  <button id="metroManilaInsetButton" type="button">Add a Metro Manila inset</button>
                   <button id="useSelectedInsetButton" type="button">Use selected place for inset</button>
                   <p id="insetStatus" class="note" role="status"></p>
                   <div class="export-grid"><label class="field"><span>Inset from left (%)</span><input id="insetXInput" type="number" min="0" max="100" value="72"></label><label class="field"><span>Inset from top (%)</span><input id="insetYInput" type="number" min="0" max="100" value="62"></label></div>
@@ -370,6 +382,7 @@
               <span class="canvas-hint" aria-hidden="true">Drag to pan · Scroll to zoom</span>
               <button id="zoomInButton" type="button" aria-label="Zoom in" title="Zoom in">+</button>
               <button id="zoomOutButton" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+              <label class="toolbar-field"><span class="visually-hidden">Map tool</span><select id="mapToolSelect" title="Map tool"><option value="inspect">Inspect places</option><option value="paint">Paint active category</option><option value="erase">Erase category assignment</option><option value="eyedropper">Pick category from map</option><option value="select">Select multiple places</option><option value="rectangle">Rectangle selection</option><option value="lasso">Lasso selection</option></select></label>
               <button id="fitMapButton" type="button">Fit map</button>
               <button id="focusMapButton" type="button" aria-pressed="false">Focus map</button>
               <button id="arrangeMapButton" type="button" aria-pressed="false">Arrange map</button>
@@ -379,11 +392,18 @@
               <p id="layoutEditStatus" class="layout-edit-status" role="status" hidden></p>
             </div>
             <div id="mapCanvas" class="map-canvas"><svg id="mapSvg" role="img" aria-labelledby="mapTitle" preserveAspectRatio="xMidYMid meet"></svg></div>
+            <section id="startChoices" class="start-choices" aria-labelledby="startTitle" hidden>
+              <h3 id="startTitle">What do you want to show?</h3>
+              <button id="startPopulationButton" class="primary-button" type="button">2024 population density</button>
+              <button id="startImportButton" type="button">Numbers from my spreadsheet</button>
+              <button id="startCategoriesButton" type="button">Places I color by hand</button>
+              <button id="closeStartButton" class="text-button" type="button">Just look around</button>
+            </section>
             <p id="mapStatus" class="map-status" role="status" aria-live="polite"></p>
             <div id="mapTooltip" class="tooltip" role="tooltip" hidden></div>
           </section>
           <footer class="source-footer">
-            <span id="sourceStatus">Boundaries: 2023 · Incomplete coverage</span>
+            <span id="sourceStatus">Places: September 2026 · Borders are approximate</span>
             <button id="boundaryDetailsButton" class="text-button" type="button">Details</button>
           </footer>
         </main>
@@ -400,24 +420,27 @@
 
     <dialog id="boundaryDialog" aria-labelledby="boundaryDialogTitle">
       <h2 id="boundaryDialogTitle">About these boundaries</h2>
-      <p>These are historical Philippine boundaries from 2023. Overview maps use simplified shapes; eligible close views load original detailed borders. Some polygons are missing and matches may need review. This is not the current official administrative hierarchy.</p>
-      <details class="more-options">
-        <summary>Compare with a newer official PSGC reference</summary>
-        <div class="disclosure-content">
-          <p id="geographyReferenceStatus" class="note" role="status" aria-live="polite">Reference status loads when boundary details open. A newer reference does not update map shapes or automatically remap your statistics.</p>
-          <p class="note"><a href="https://psa.gov.ph/classification/psgc" target="_blank" rel="noopener noreferrer">Official PSA PSGC releases</a> · <a href="data/reference/status.json" download>Download bundled reference status</a></p>
-          <div id="geographyReferenceDownloads" class="stacked-actions" hidden>
-            <a href="data/reference/snapshot.json" download>Download pinned hierarchy reference</a>
-            <a href="data/reference/reconciliation.csv" download>Download complete identifier crosswalk and review rows</a>
-            <a href="data/reference/reconciliation.md" download>Download reconciliation notes</a>
-          </div>
-          <p class="note">Reference attribution: Philippine Statistics Authority, Philippine Standard Geographic Code, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Historical map sources retain their own attribution. Parent-code comparisons describe encoded/geographic associations and do not establish political subordination.</p>
-          <button id="reloadGeographyReferenceButton" type="button">Reload bundled reference status</button>
-        </div>
-      </details>
+      <p>Places follow the Philippine Statistics Authority's list of 30 September 2026, including the Negros Island Region and Sulu's move to Region IX. Shapes are from NAMRIA and PSA data of November 2023, with later changes applied by an independent open-source project. They are approximate and are not legal boundaries.</p>
+      <p>Four new barangays have no published shape yet: Juan-Loreto Tamayo (Tupi), and Angoyao, Sultan Corobong and Sultan Panoroganan (Marawi). The barangays they came from are drawn at their earlier size.</p>
+      <p>Population is from the 2024 census. The places on this map add up to 112,727,776 people; PSA's announced national total is 1,708 higher.</p>
+      <p class="note">Sources: NAMRIA and PSA boundaries distributed by OCHA on the Humanitarian Data Exchange (<a href="https://creativecommons.org/licenses/by/3.0/igo/" target="_blank" rel="noopener noreferrer">CC BY-IGO</a>); <a href="https://psa.gov.ph/classification/psgc" target="_blank" rel="noopener noreferrer">PSA place codes and 2024 census</a> (CC BY 4.0); combined by <a href="https://github.com/faeldon/philippines-psgc-shapefiles" target="_blank" rel="noopener noreferrer">philippines-psgc-shapefiles</a>. Shapes were simplified for this map.</p>
       <details class="more-options"><summary>Source and coverage details</summary><p id="densityNote" class="note technical-note"></p></details>
       <button id="retryBoundariesButton" type="button">Retry boundary loading</button>
       <form method="dialog" class="dialog-actions"><button id="closeBoundaryDialogButton" class="primary-button" type="submit">Done</button></form>
+    </dialog>
+
+    <dialog id="placeUpdateDialog" aria-labelledby="placeUpdateTitle">
+      <h2 id="placeUpdateTitle">This map now uses the 2026 places</h2>
+      <p id="placeUpdateSummary"></p>
+      <ul id="placeUpdateReview"></ul>
+      <form method="dialog" class="dialog-actions"><button class="primary-button" type="submit">OK</button></form>
+    </dialog>
+    <dialog id="localMapsDialog" aria-labelledby="localMapsTitle">
+      <h2 id="localMapsTitle">My maps</h2>
+      <p class="note">These maps are stored only in this browser. Clearing browser data deletes them. Use Save to download a copy you can keep or share.</p>
+      <p id="localMapsStatus" class="note" role="status"></p>
+      <ul id="localMapsList" class="local-maps"></ul>
+      <div class="dialog-actions"><button id="closeLocalMapsButton" type="button">Close</button><button id="saveLocalMapButton" class="primary-button" type="button">Save this map here</button></div>
     </dialog>
 
     <dialog id="replaceDataDialog" aria-labelledby="replaceDialogTitle" aria-describedby="replaceDialogText">
