@@ -9,6 +9,42 @@ function formatNumber(value, precision = typeof state === "undefined" ? "auto" :
   return new Intl.NumberFormat("en-US", options).format(value);
 }
 
+// Fonts for the map itself. "wide" is letter width compared with the standard font, for text that must be measured before it is drawn.
+const MAP_FONTS = {
+  system: { label: "Standard", family: "Segoe UI, Arial, sans-serif", wide: 1 },
+  geist: { label: "Geist · clean", family: "Geist, Arial, sans-serif", name: "Geist", file: "geist", weight: "100 900", wide: 1.04 },
+  montserrat: { label: "Montserrat · infographic", family: "Montserrat, Arial, sans-serif", name: "Montserrat", file: "montserrat", weight: "100 900", wide: 1.12 },
+  playfair: { label: "Playfair · editorial", family: "'Playfair Display', Georgia, serif", name: "Playfair Display", file: "playfair-display", weight: "400 900", wide: 1 },
+  bebas: { label: "Bebas · tall poster", family: "'Bebas Neue', Impact, sans-serif", name: "Bebas Neue", file: "bebas-neue", weight: "100 900", wide: 0.76 }
+};
+function mapFont(id) { return MAP_FONTS[id || state.mapFont] || MAP_FONTS.system; }
+function mapFontFamily(id) { return mapFont(id).family; }
+
+const mapFontFiles = new Map();
+function mapFontsInUse() { return [...new Set([state.mapFont, ...state.designItems.map((item) => item.font)])].filter((id) => MAP_FONTS[id]?.file); }
+function mapFontsMissing() { return mapFontsInUse().some((id) => !mapFontFiles.has(id)); }
+
+// Downloaded maps carry their fonts, so they look the same on every computer.
+async function ensureMapFonts() {
+  await Promise.all(mapFontsInUse().filter((id) => !mapFontFiles.has(id)).map(async (id) => {
+    const response = await fetch(`assets/fonts/${MAP_FONTS[id].file}.woff2`);
+    if (!response.ok) throw new Error("A font could not be loaded. Check your connection and try again.");
+    let binary = "";
+    for (const byte of new Uint8Array(await response.arrayBuffer())) binary += String.fromCharCode(byte);
+    mapFontFiles.set(id, btoa(binary));
+  }));
+}
+function embeddedFontStyles() { return mapFontsInUse().filter((id) => mapFontFiles.has(id)).map((id) => `@font-face{font-family:"${MAP_FONTS[id].name}";font-weight:${MAP_FONTS[id].weight};src:url(data:font/woff2;base64,${mapFontFiles.get(id)}) format("woff2")}`).join(""); }
+
+// Text is measured when drawn, so the layout is drawn again once a newly chosen font has arrived.
+const readyFonts = new Set();
+function loadScreenFonts() {
+  const waiting = mapFontsInUse().filter((id) => !readyFonts.has(id));
+  if (!waiting.length || !document.fonts?.load) return;
+  waiting.forEach((id) => readyFonts.add(id));
+  Promise.all(waiting.flatMap((id) => ["400", "800"].map((weight) => document.fonts.load(`${weight} 16px "${MAP_FONTS[id].name}"`, "Añ₱")))).then(() => { renderNavigationLayout(); refreshNavigationLabels(); }, () => waiting.forEach((id) => readyFonts.delete(id)));
+}
+
 // Borders fade out when places are only a few pixels wide, so they never cover the colors.
 function borderWidthFor(features, viewBox, pixelWidth) {
   const scale = pixelWidth / viewBox[2], step = Math.max(1, Math.floor(features.length / 400)), sizes = [];

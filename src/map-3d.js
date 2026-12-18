@@ -3,8 +3,11 @@
 // The angled map stays ordinary vector shapes: each place is turned, tilted and lifted, with the walls that face the reader drawn under its top.
 const VIEW_3D_LIMIT = 2000;
 const raisedFeatures = new WeakMap();
+// The flat shapes behind the current 3D map and how to place a point on it; null when the map is flat.
+let mapScene = null;
 
 function build3dFeatures(features, join) {
+  mapScene = null;
   if (state.view3d === "flat" || !features.length || features.length > VIEW_3D_LIMIT) return features;
   const bounds = boundsFromFeatures(features), angle = state.view3dTurn * Math.PI / 180, tilt = state.view3dTilt * Math.PI / 180;
   const cx = bounds.minX + bounds.width / 2, cy = bounds.minY + bounds.height / 2, cos = Math.cos(angle), sin = Math.sin(angle), flatten = Math.sin(tilt);
@@ -12,6 +15,7 @@ function build3dFeatures(features, join) {
   const full = Math.min(bounds.width, bounds.height) * 0.14 * state.view3dHeight * Math.cos(tilt), byValue = state.view3d === "value" && state.mapMode !== "categories";
   const values = byValue ? features.map((feature) => join.valueByCode.get(feature.code)).filter(Number.isFinite) : [];
   const low = values.reduce((min, value) => Math.min(min, value), 0), span = values.reduce((max, value) => Math.max(max, value), 0) - low;
+  mapScene = { features, project };
   return features.map((feature) => {
     const value = join.valueByCode.get(feature.code), height = !byValue ? full * 0.4 : full * (Number.isFinite(value) && span > 0 ? 0.06 + 0.9 * Math.sqrt((value - low) / span) : 0.06);
     const key = [cx, cy, angle, tilt, height].join(), cached = raisedFeatures.get(feature);
@@ -23,7 +27,7 @@ function build3dFeatures(features, join) {
       return { main: areas[index] === largest, depth: base[0].reduce((sum, point) => sum + point.y, 0) / base[0].length, walls: base.map((ring, hole) => wallPath(ring, lift, hole > 0)).join(""), rings: base.map((ring) => ring.map((point) => ({ x: point.x, y: point.y - lift }))) };
     });
     const raised = { ...feature, parts, polygonGroups: parts.map((part) => part.rings), polygons: parts.flatMap((part) => part.rings) };
-    raisedFeatures.set(feature, { key, feature: raised });
+    raisedFeatures.set(feature, { key, height, feature: raised });
     return raised;
   });
 }

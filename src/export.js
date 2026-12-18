@@ -3,7 +3,7 @@
 const PROJECT_STATE_KEYS = [
   "mapMode", "categoryGroups", "placeCategories", "hiddenCodes", "isolatedCodes", "isolationLevel",
   "legendColumns", "showInset", "insetCode", "insetPosition", "comparison", "importProvenance",
-  "view3d", "view3dTurn", "view3dTilt", "view3dHeight", "landShadow", "designItems", "builtInData", "rate", "symbol", "scopeId", "level", "boundarySource", "palette", "classification", "customThresholds", "bins",
+  "view3d", "view3dTurn", "view3dTilt", "view3dHeight", "landShadow", "designItems", "bubbleData", "mapFont", "points", "pointsLabel", "pointColor", "pointSize", "pointLabels", "builtInData", "rate", "symbol", "scopeId", "level", "boundarySource", "palette", "classification", "customThresholds", "bins",
   "borderColor", "borderWidth", "missingColor", "highlightColor", "backgroundColor", "transparent",
   "exportWidth", "exportHeight", "layoutTitle", "layoutSubtitle", "sourceNote", "showLayoutText", "projectName",
   "importedRows", "columns", "keyColumn", "valueColumn", "labelColumn", "labelMode", "labelSize",
@@ -45,6 +45,7 @@ async function exportRaster(type) {
   const name = slugify(state.projectName || "demographic-map"), extension = type === "image/jpeg" ? "jpg" : "png";
   try {
     exportStatus(`Preparing ${extension.toUpperCase()}…`);
+    if (mapFontsMissing()) await ensureMapFonts();
     const blob = await rasterMapBlob(serializeMapSvg(), { type });
     downloadBlob(blob, `${name}.${extension}`);
     exportStatus(`${extension.toUpperCase()} download requested.`);
@@ -56,6 +57,7 @@ function exportJpeg() { return exportRaster("image/jpeg"); }
 
 function downloadCurrentMap() {
   if (el.exportFormatSelect.value === "svg") return exportSvg();
+  if (el.exportFormatSelect.value === "html") return exportInteractive();
   return el.exportFormatSelect.value === "jpeg" ? exportJpeg() : exportPng();
 }
 
@@ -66,6 +68,8 @@ function printMap() {
     frame = document.createElement("div"); frame.id = "mapPrintFrame";
     const parsed = new DOMParser().parseFromString(serializeMapSvg(), "image/svg+xml");
     if (parsed.querySelector("parsererror")) throw new Error("The map could not be prepared for printing.");
+    // This page already has the fonts.
+    parsed.querySelector("style")?.remove();
     namespaceSvgReferences(parsed.documentElement, "print-map-");
     frame.appendChild(document.importNode(parsed.documentElement, true));
     document.body.appendChild(frame); document.body.classList.add("map-printing");
@@ -92,8 +96,8 @@ function namespaceSvgReferences(svg, prefix) {
   }
 }
 
-function exportSvg() {
-  try { downloadBlob(
+async function exportSvg() {
+  try { if (mapFontsMissing()) await ensureMapFonts(); downloadBlob(
     new Blob([serializeMapSvg()], { type: "image/svg+xml;charset=utf-8" }),
     `${slugify(state.projectName || "demographic-map")}.svg`
   ); exportStatus("SVG download requested."); }
@@ -143,8 +147,15 @@ function serializeMapSvg() {
     if (classes.length) node.setAttribute("class", classes.join(" "));
     else node.removeAttribute("class");
   });
+  appendFontStyles(exportSvg);
   const metadata = createSvgElement("metadata", {}); metadata.textContent = JSON.stringify(mapProvenance()); exportSvg.appendChild(metadata);
   return new XMLSerializer().serializeToString(exportSvg);
+}
+
+function appendFontStyles(svg) {
+  const css = embeddedFontStyles();
+  if (!css) return;
+  const style = createSvgElement("style", {}); style.textContent = css; svg.appendChild(style);
 }
 
 function fitExportViewBox([x, y, width, height], targetWidth, targetHeight) {
@@ -252,7 +263,7 @@ async function loadProject(event) {
 
 function openProjectSettings({ settings }) {
   cancelMapGesture?.();
-  layoutEditor.enabled = false;
+  layoutEditor.enabled = layoutEditor.design;
   layoutEditor.selected = "legend";
   Object.assign(state, settings);
   resetWorkspaceEdits();
@@ -304,7 +315,13 @@ function validateProjectState(value) {
   if (typeof value.landShadow === "boolean") loaded.landShadow = value.landShadow;
   if (typeof validateDesignItems === "function") loaded.designItems = validateDesignItems(value.designItems);
   if (["per1000", "perKm2"].includes(value.rate)) loaded.rate = value.rate;
-  if (value.symbol === "bubbles") loaded.symbol = "bubbles";
+  if (["bubbles", "both"].includes(value.symbol)) loaded.symbol = value.symbol;
+  if (typeof value.bubbleData === "string" && /^(?:data|column):.{1,200}$/.test(value.bubbleData)) loaded.bubbleData = value.bubbleData;
+  if (typeof MAP_FONTS !== "undefined" && typeof value.mapFont === "string" && Object.hasOwn(MAP_FONTS, value.mapFont)) loaded.mapFont = value.mapFont;
+  if (Array.isArray(value.points) && typeof validPoint === "function") loaded.points = value.points.filter(validPoint).slice(0, POINT_LIMIT).map(({ lat, lon, name }) => ({ lat, lon, name: typeof name === "string" ? name.slice(0, 120) : "" }));
+  if (typeof value.pointsLabel === "string") loaded.pointsLabel = value.pointsLabel.slice(0, 60);
+  if (Number.isFinite(value.pointSize)) loaded.pointSize = clamp(value.pointSize, 0.5, 3);
+  if (typeof value.pointLabels === "boolean") loaded.pointLabels = value.pointLabels;
   if (Number.isFinite(value.legendColumns)) loaded.legendColumns = clamp(Math.round(value.legendColumns), 1, 4);
   if (typeof value.showInset === "boolean") loaded.showInset = value.showInset;
   if (validPlaceCode(value.insetCode)) loaded.insetCode = value.insetCode;
@@ -342,7 +359,7 @@ function validateProjectState(value) {
     if (typeof value[key] === "string") loaded[key] = value[key].trim().slice(0, 160);
   });
   const colorPattern = /^#[0-9a-f]{6}$/i;
-  for (const key of ["borderColor", "missingColor", "highlightColor", "backgroundColor", "legendTextColor", "legendBackgroundColor", "layoutTextColor"]) {
+  for (const key of ["borderColor", "missingColor", "highlightColor", "backgroundColor", "legendTextColor", "legendBackgroundColor", "layoutTextColor", "pointColor"]) {
     if (typeof value[key] === "string" && colorPattern.test(value[key])) loaded[key] = value[key].toLowerCase();
   }
   if (Array.isArray(value.customColors)) loaded.customColors = value.customColors.filter((color) => typeof color === "string" && colorPattern.test(color)).slice(0, 32).map((color) => color.toLowerCase());
@@ -454,6 +471,7 @@ function mapProvenance() {
 }
 
 function batchMapSvg(features, join) {
+  if (typeof sourceJoins !== "undefined") sourceJoins.clear();
   if (typeof filterVisibleMapFeatures === "function") features = filterVisibleMapFeatures(features);
   if (!features.length) throw new Error("No visible places remain in this area. Review isolation and hidden places.");
   const bounds = boundsFromFeatures(features), padding = Math.max(0.00001, Math.max(bounds.width, bounds.height) * 0.12);
@@ -470,10 +488,12 @@ function batchMapSvg(features, join) {
   for (const [fill, members] of groups) svg.appendChild(createSvgElement("path", { d: members.map((feature) => mapGeometryPath(feature, true)).join(" "), fill, "fill-rule": "nonzero", stroke: state.borderColor, "stroke-width": borderWidth, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }));
   renderBubbles(features, join, viewBox, svg);
   renderPlaceLabels(features, join, viewBox, svg);
+  if (typeof renderPoints === "function" && state.points.length) { const kept = renderedFeatures; renderedFeatures = features; try { renderPoints(viewBox, svg); } finally { renderedFeatures = kept; } }
   if (state.showLayoutText) renderLayoutText(viewBox, svg);
   renderMapLegend(scale, features, join, viewBox, svg);
   renderMapInset(viewBox, svg, join, scale);
   svg.querySelectorAll("[data-editor-only]").forEach((node) => node.remove());
+  appendFontStyles(svg);
   return new XMLSerializer().serializeToString(svg);
 }
 
@@ -504,6 +524,7 @@ async function exportScopeBatch() {
   if (batchExportJob) return;
   const ids = [...el.batchScopesSelect.selectedOptions].map((option) => option.value), scopes = ids.map((id) => getScopes().find((scope) => scope.id === id));
   if (!scopes.length || scopes.some((scope) => !scope)) { exportStatus("Choose at least one area to export."); return; }
+  if (el.exportFormatSelect.value === "html") { exportStatus("Choose PNG, JPEG or SVG for an area ZIP. Web pages are exported one at a time."); return; }
   if (scopes.length > 100) { exportStatus("Choose up to 100 areas per ZIP."); return; }
   const controller = new AbortController(); batchExportJob = controller;
   const settings = JSON.parse(JSON.stringify(Object.fromEntries(PROJECT_STATE_KEYS.map((key) => [key, state[key]])))), selected = state.selectedCode, camera = mapViewBox ? [...mapViewBox] : null, arranging = layoutEditor.enabled;
@@ -513,6 +534,7 @@ async function exportScopeBatch() {
   let bytes = 0;
   el.batchProgressDialog.showModal();
   try {
+    if (mapFontsMissing()) await ensureMapFonts();
     if (typeof flushProjectSession === "function") await flushProjectSession();
     if (typeof projectSession !== "undefined") projectSession.applying = true;
     layoutEditor.enabled = false;

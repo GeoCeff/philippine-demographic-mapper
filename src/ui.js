@@ -174,7 +174,7 @@ function bindWorkspaceEvents() {
   el.confirmReplaceButton.addEventListener("click", () => el.replaceDataDialog.close("replace"));
   el.saveBeforeReplaceButton.addEventListener("click", () => { saveProject(); el.replaceDataDialog.close("replace"); });
   el.downloadMapButton.addEventListener("click", () => typeof downloadCurrentMap === "function" ? downloadCurrentMap() : el.exportFormatSelect.value === "svg" ? exportSvg() : exportPng());
-  el.exportFormatSelect.addEventListener("change", () => { el.downloadMapButton.textContent = `Download ${el.exportFormatSelect.value.toUpperCase()}`; });
+  el.exportFormatSelect.addEventListener("change", () => { el.downloadMapButton.textContent = `Download ${el.exportFormatSelect.value === "html" ? "web page" : el.exportFormatSelect.value.toUpperCase()}`; });
   el.exportSizeSelect.addEventListener("change", () => {
     const sizes = { square: [1600, 1600], portrait: [1600, 2000], report: [2400, 1800] };
     const size = sizes[el.exportSizeSelect.value];
@@ -211,6 +211,7 @@ function bindWorkspaceEvents() {
   bindCustomizationControls();
   if (typeof bindPresentationControls === "function") bindPresentationControls();
   if (typeof bindLookControls === "function") bindLookControls();
+  if (typeof bindPointControls === "function") bindPointControls();
   updateWorkspacePanel();
 }
 
@@ -359,10 +360,11 @@ function syncLayoutControls(forcePosition = false) {
   const names = { legend: "legend", title: "title", subtitle: "subtitle", source: "source note" };
   if (typeof isDesignItem === "function" && isDesignItem(id)) names[id] = designItemName(id);
   el.arrangeMapButton.setAttribute("aria-pressed", String(enabled));
+  el.arrangeMapButton.hidden = layoutEditor.design;
   el.arrangeMapButton.textContent = enabled ? "Finish arranging" : "Arrange map";
   el.mapStage.dataset.layoutEdit = String(enabled);
   el.layoutEditStatus.hidden = !enabled;
-  el.layoutEditStatus.textContent = enabled ? `Drag legend or text. Arrow keys move the selected ${names[id]}; Shift moves farther. Escape finishes.${layoutEditor.design ? "" : " Map panning is paused."}` : "";
+  el.layoutEditStatus.textContent = layoutEditor.picking ? "Click the place the callout should point to." : layoutEditor.design && !names[id] ? "Click an item to select it, or drag the map to move it." : enabled ? `Drag legend or text. Arrow keys move the selected ${names[id]}; Shift moves farther.${layoutEditor.design ? " Hold Alt to turn off snapping." : " Escape finishes. Map panning is paused."}` : "";
   if (names[id] && ["legend", "title", "subtitle", "source"].includes(id)) el.layoutItemSelect.value = id;
   const group = el.mapSvg.querySelector(`[data-layout-item="${id}"]`);
   const stored = state.layoutPositions?.[id];
@@ -550,6 +552,7 @@ function renderWorkspace(join, features) {
   if (typeof syncMapEditingControls === "function") syncMapEditingControls(features);
   if (typeof syncPresentationControls === "function") syncPresentationControls(features, join);
   if (typeof syncLookControls === "function") syncLookControls(features);
+  if (typeof syncPointControls === "function") syncPointControls();
 }
 
 function updateBoundaryDetailStatus() {

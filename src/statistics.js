@@ -5,13 +5,13 @@ const ALL_LEVELS = ["region", "province", "city", "barangay"];
 const POVERTY_NOTE = "PSA full-year poverty incidence among population. Survey estimates for regions, provinces and large cities; provinces exclude their highly urbanized cities. Region IX and BARMM are blank because this table still counts Sulu under BARMM.";
 const CENSUS_NOTE = "Philippine Statistics Authority census. Barangays whose area changed since 2020 are left blank.";
 const BUILT_IN_DATA = {
-  population: { name: "Population", unit: "people", period: "2024 census", count: true, levels: ALL_LEVELS, note: "2024 Census of Population, Philippine Statistics Authority. Area is measured from the map's own shapes." },
-  population2020: { name: "Population", unit: "people", period: "2020 census", count: true, levels: ALL_LEVELS, key: "pop2020", note: CENSUS_NOTE },
-  populationChange: { name: "Population change", unit: "%", period: "2020 to 2024", levels: ALL_LEVELS, change: true, note: CENSUS_NOTE },
-  poverty2023: { name: "People living in poverty", unit: "%", period: "2023", key: "pov2023", cv: "cv2023", note: POVERTY_NOTE },
-  poverty2021: { name: "People living in poverty", unit: "%", period: "2021", key: "pov2021", cv: "cv2021", note: POVERTY_NOTE },
-  poverty2018: { name: "People living in poverty", unit: "%", period: "2018", key: "pov2018", cv: "cv2018", note: POVERTY_NOTE },
-  povertyChange: { name: "Change in poverty", unit: "percentage points", period: "2018 to 2023", change: true, note: POVERTY_NOTE }
+  population: { family: "population", name: "Population", unit: "people", period: "2024 census", count: true, levels: ALL_LEVELS, note: "2024 Census of Population, Philippine Statistics Authority. Area is measured from the map's own shapes." },
+  population2020: { family: "population", name: "Population", unit: "people", period: "2020 census", count: true, levels: ALL_LEVELS, key: "pop2020", note: CENSUS_NOTE },
+  populationChange: { name: "Population change", unit: "%", period: "2020 to 2024", levels: ALL_LEVELS, change: true, thresholds: "-6, -3, -1, 1, 3, 6", note: CENSUS_NOTE },
+  poverty2023: { family: "poverty", name: "People living in poverty", unit: "%", period: "2023", key: "pov2023", cv: "cv2023", note: POVERTY_NOTE },
+  poverty2021: { family: "poverty", name: "People living in poverty", unit: "%", period: "2021", key: "pov2021", cv: "cv2021", note: POVERTY_NOTE },
+  poverty2018: { family: "poverty", name: "People living in poverty", unit: "%", period: "2018", key: "pov2018", cv: "cv2018", note: POVERTY_NOTE },
+  povertyChange: { name: "Change in poverty", unit: "percentage points", period: "2018 to 2023", change: true, thresholds: "-10, -5, -1, 1, 5, 10", note: POVERTY_NOTE }
 };
 let builtInStatistics = null, statisticsRequest = null, statisticsFailed = false;
 
@@ -19,7 +19,8 @@ function builtInDataset(id = state.builtInData) { return Object.hasOwn(BUILT_IN_
 
 // The map is drawn again once the bundled numbers arrive.
 function ensureBuiltInStatistics() {
-  if (!state.builtInData || state.builtInData === "population" || builtInStatistics || statisticsRequest || statisticsFailed) return;
+  const sources = [`data:${state.builtInData}`, state.symbol === "both" ? state.bubbleData : "", ...state.designItems.map((item) => item.type === "map" ? item.source : "")];
+  if (builtInStatistics || statisticsRequest || statisticsFailed || !sources.some((source) => source.startsWith("data:") && source.length > 5 && source !== "data:population")) return;
   statisticsRequest = fetch("assets/data/statistics.json").then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
     .then(({ columns, values }) => { builtInStatistics = new Map(Object.entries(values).map(([code, row]) => [code, Object.fromEntries(row.map((value, index) => [columns[index], value]))])); })
     .catch(() => { statisticsFailed = true; }).then(() => { statisticsRequest = null; render(); });
@@ -40,7 +41,7 @@ async function showBuiltInData(id, rate = "none") {
   const name = rate === "perKm2" ? `${data.name} density` : data.name, title = `${name}, ${data.period.replace(" census", "")}`;
   statisticsFailed = false;
   Object.assign(state, { builtInData: id, rate, importedRows: [], columns: [], keyColumn: "psgc_code", valueColumn: "value", labelColumn: "", placeOverrides: {}, selectedCode: null, importProvenance: null,
-    mapMode: "statistics", boundarySource: "generated", classification: data.change ? "equal" : "quantile", symbol: data.count && rate === "none" ? "bubbles" : "fill",
+    mapMode: "statistics", boundarySource: "generated", classification: data.change ? "custom" : "quantile", ...(data.change ? { customThresholds: data.thresholds, customColors: [] } : {}), symbol: data.count && rate === "none" ? "bubbles" : "fill",
     palette: data.change ? "change" : state.palette === "change" ? "density" : state.palette,
     statisticLabel: name, metricUnit: data.unit, metricPeriod: data.period, metricSource: "Philippine Statistics Authority", numberPrecision: data.count ? "0" : "1",
     layoutTitle: title, projectName: title.replace(",", ""), sourceNote: PROJECT_STATE_DEFAULTS.sourceNote, comparison: { ...state.comparison, enabled: false } });
@@ -55,6 +56,62 @@ function showPopulation(rate) { return showBuiltInData("population", rate); }
 function isCountStatistic() {
   if (state.rate !== "none" || state.comparison?.enabled) return false;
   return builtInDataset() ? Boolean(builtInDataset().count) : /population|people|count|number|total|household|case|student|enrol|voter/i.test(state.statisticLabel);
+}
+
+// Other numbers for the same places, such as another year. "data:…" is a bundled set and "column:…" an imported column.
+const SOURCE_PATTERN = /^(?:data|column):.{1,200}$/, sourceJoins = new Map(), sourceValueMaps = new WeakSet();
+
+function withState(change, work) {
+  const kept = Object.fromEntries(Object.keys(change).map((key) => [key, state[key]]));
+  try { Object.assign(state, change); return work(); } finally { Object.assign(state, kept); }
+}
+
+function sourceParts(source) { const split = source.indexOf(":"); return [source.slice(0, split), source.slice(split + 1)]; }
+
+function joinForSource(source) {
+  const [kind, id] = sourceParts(source), data = kind === "data" ? builtInDataset(id) : null;
+  if (!data && !(kind === "column" && state.columns.includes(id))) return null;
+  if (!sourceJoins.has(source)) {
+    const change = data ? { builtInData: id, importedRows: [], columns: [], rate: sourceRate(data) } : { valueColumn: id, builtInData: "" };
+    const join = withState({ ...change, placeOverrides: {}, comparison: { ...state.comparison, enabled: false } }, buildJoin);
+    sourceValueMaps.add(join.valueByCode);
+    sourceJoins.set(source, join);
+  }
+  return sourceJoins.get(source);
+}
+
+// Population per 1,000 people would always be 1,000, so it stays a total then.
+function sourceRate(data) { return data.count && state.rate === "perKm2" ? "perKm2" : "none"; }
+
+function sourceLabel(source) {
+  const [kind, id] = sourceParts(source), data = kind === "data" ? builtInDataset(id) : null;
+  return data ? `${data.name}${sourceRate(data) === "perKm2" ? " per km²" : data.unit === "%" ? " (%)" : ""}, ${data.period.replace(" census", "")}` : id;
+}
+
+function numericColumns() { return state.columns.filter((column) => column !== state.keyColumn && !/^(?:psgc(?:_code)?|code|id|.*_(?:code|id))$/i.test(column) && state.importedRows.some((row) => Number.isFinite(parseValue(row[column])))); }
+function sourceOptions() { return [...numericColumns().map((column) => `column:${column}`), ...Object.keys(BUILT_IN_DATA).map((id) => `data:${id}`)]; }
+
+// Colors can be shared only between numbers that mean the same thing: two years of one set, or two of the user's columns.
+function sharesColors(source) {
+  const [kind, id] = sourceParts(source);
+  return kind === "column" ? !state.builtInData : Boolean(builtInDataset()?.family) && builtInDataset(id)?.family === builtInDataset().family;
+}
+
+function compareSources() {
+  const id = state.builtInData, family = builtInDataset()?.family;
+  if (id === "populationChange") return ["data:population2020", "data:population"];
+  if (id === "povertyChange") return ["data:poverty2018", "data:poverty2023"];
+  if (family === "population") return [id === "population" ? "data:population2020" : "data:population", "data:populationChange"];
+  if (family) return ["data:poverty2018", "data:poverty2021", "data:poverty2023"].filter((source) => source !== `data:${id}`);
+  return numericColumns().filter((column) => column !== state.valueColumn).slice(0, 2).map((column) => `column:${column}`);
+}
+
+function mapItemShared(item) { return item.type === "map" && item.shared && state.mapMode !== "categories" && state.symbol !== "bubbles"; }
+
+// Small maps that share the main map's colors also count when the color groups are made, so one legend is true for all of them.
+function sharedMapValues(valueByCode) {
+  if (sourceValueMaps.has(valueByCode)) return [];
+  return state.designItems.filter(mapItemShared).flatMap((item) => [...(joinForSource(item.source)?.valueByCode.values() || [])]);
 }
 
 // One entry per place, highest first. Every render makes a new value map, so it can key the sorted copy.

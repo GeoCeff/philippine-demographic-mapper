@@ -12,6 +12,8 @@ Make Philippine maps from your own numbers or the built-in 2024 census: shaded m
 
 | Task | Tools |
 |---|---|
+| Design a page | Starter layouts (infographic, poster, social post, report figure, compare years); text, shapes, pictures, callouts, small comparison maps and data-driven numbers, lists and facts; resize, turn and snap; 3D view; four map fonts |
+| Add more to a map | PSA 2020 population, population change and 2018–2023 poverty; a second statistic as circles; points from a CSV with coordinates |
 | Explore places | Region, province/independent city, city/municipality and barangay layers; national or focused scopes; place/code search and child-map navigation |
 | Start quickly | Built-in 2024 census population and density at every level; rates per 1,000 people or per square kilometer from your own totals |
 | Add and review data | CSV/XLSX import by code or name; older codes and lost leading zeros corrected for review; similar names offered for confirmation; city or barangay counts added up to a larger level; duplicate review, categorical overlays, editable linked tables and explicit period comparisons |
@@ -19,7 +21,7 @@ Make Philippine maps from your own numbers or the built-in 2024 census: shaded m
 | Design the map | Shaded places or bubbles, one-click report/slides/print styles, classification including natural breaks, up to 32 named categories with solid/patterned fills, border presets, labels and editable legends with 1–4 columns |
 | Arrange the output | Drag title, subtitle, source and legend; use keyboard nudges, numeric positions or presets; add small-place callouts and an enlarged inset such as Metro Manila |
 | Keep working | Named maps saved in this browser, JSON project files, reviewed project merging, drag/drop, camera/metric settings, local recovery, unfinished drafts, New and bounded Undo/Redo |
-| Export | PNG/JPEG/SVG, native Print/Save as PDF, custom dimensions/page preview and cancellable area ZIP batches with a source manifest |
+| Export | PNG/JPEG/SVG, an interactive offline web page, native Print/Save as PDF, custom dimensions/page preview and cancellable area ZIP batches with a source manifest |
 | Use less screen space | Focus map, one mobile tools sheet, mouse/wheel or touch/pinch navigation, light/dark/system themes |
 
 The interface follows a restrained monochrome direction inspired by [Bryl Lim](https://bryllim.com/), using self-hosted Geist fonts. Map colors remain independent of the interface theme. Keyboard controls, visible focus and reduced-motion support are included; full assistive-technology and cross-browser verification remains ongoing.
@@ -52,7 +54,7 @@ The first build downloads about 200 MB of pinned sources, writes about 90 MB of 
 1. **Places:** choose an Area and Map level. Search by name or PSGC code; ambiguous names need a specific code. The province layer includes independent cities so their areas are represented.
 2. **Data:** download a template or import CSV/XLSX. Choose the worksheet, matching method, columns and import mode. Review matches, exclusions and statistics before **Apply reviewed import**. The existing map stays intact until Apply. **2024 density** fills the map without a file.
 3. **Edit:** click a place, or focus a boundary and press Enter. Apply a value/custom label; a blank value explicitly clears the statistic, and zero remains valid. Manual values take precedence in ordinary Statistics mode. The linked Data table supports searchable, paged edits and map selection.
-4. **Appearance:** choose colors, classification, labels and border styles. Use **Select, hide or isolate places** for bulk edits and visibility. The tool picker above the map switches between inspecting, painting and selecting. Customize the legend, callouts or inset, then use **Map text and layout** for the title, subtitle and source. **Arrange map** moves layout elements; arrow keys nudge, Shift moves farther and Escape finishes.
+4. **Style:** choose colors, classification, labels and border styles. Use **Select, hide or isolate places** for bulk edits and visibility. The tool picker above the map switches between inspecting, painting and selecting. Customize the legend, callouts or inset, then use **Map text and layout** for the title, subtitle and source. **Arrange map** moves layout elements; arrow keys nudge, Shift moves farther and Escape finishes.
 5. **Export:** the map switches to the shape of your page; frame it using pan/zoom, choose PNG/JPEG/SVG and dimensions, then download. Print opens the browser's native dialog; choose Save as PDF there. Editor selection outlines and layout handles are removed from output.
 6. **Save:** download an editable JSON project. Open restores its data, appearance and camera. Apply unfinished fields before saving a file; local recovery separately retains drafts.
 

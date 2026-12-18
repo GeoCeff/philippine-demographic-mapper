@@ -1,5 +1,8 @@
 @font-face { font-family: Geist; src: url("assets/fonts/geist.woff2") format("woff2"); font-style: normal; font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("assets/fonts/geist-mono.woff2") format("woff2"); font-style: normal; font-weight: 100 900; font-display: swap; }
+@font-face { font-family: Montserrat; src: url("assets/fonts/montserrat.woff2") format("woff2"); font-style: normal; font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Playfair Display"; src: url("assets/fonts/playfair-display.woff2") format("woff2"); font-style: normal; font-weight: 400 900; font-display: swap; }
+@font-face { font-family: "Bebas Neue"; src: url("assets/fonts/bebas-neue.woff2") format("woff2"); font-style: normal; font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Pixel"; src: url("assets/fonts/geist-pixel-square.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; }
 
 :root {
@@ -138,6 +141,10 @@ code { font-family: var(--mono); }
 .file-upload:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .file-upload:hover { background: var(--muted); }
 .task-panel h3 { font-size: 13px; font-weight: 600; }
+[data-handle="rotate"] { cursor: grab; }
+[data-handle="resize"] { cursor: nwse-resize; }
+.tooltip-swatch.is-round { border-radius: 50%; }
+.export-grid .file-upload { border-color: var(--line-strong); }
 #designItemList button { justify-content: start; text-align: left; }
 .palette-preview { height: 18px; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; display: flex; }
 .palette-preview > * { flex: 1; }

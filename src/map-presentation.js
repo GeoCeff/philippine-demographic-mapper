@@ -40,7 +40,7 @@ function renderCalloutLabels(features, join, viewBox, target) {
     const entries = candidates.filter(({ point }) => (point.x < x + width / 2 ? -1 : 1) === side).slice(0, capacity).sort((a, b) => a.point.y - b.point.y);
     entries.forEach(({ feature, point }, index) => {
       const textX = x + width * (side === -1 ? 0.025 : 0.975), textY = y + height * (0.16 + (index + 0.5) / Math.max(1, entries.length) * 0.68);
-      const group = createSvgElement("g", { class: "map-label map-callout", "pointer-events": "none", fill: state.layoutTextColor, "font-family": "Segoe UI, Arial, sans-serif", "font-size": fontSize });
+      const group = createSvgElement("g", { class: "map-label map-callout", "pointer-events": "none", fill: state.layoutTextColor, "font-family": mapFontFamily(), "font-size": fontSize });
       const endX = textX + side * fontSize * 0.4;
       group.appendChild(createSvgElement("polyline", { points: `${point.x},${point.y} ${textX - side * width * 0.04},${textY} ${endX},${textY}`, fill: "none", stroke: state.layoutTextColor, "stroke-width": 0.7, "vector-effect": "non-scaling-stroke", "stroke-opacity": 0.7 }));
       const value = join.valueByCode.get(feature.code), second = state.mapMode === "categories" ? categoryForPlace(feature.code)?.name || "Unassigned" : Number.isFinite(value) ? formatNumber(value) : "No statistic";
@@ -77,7 +77,7 @@ function renderMapInset(viewBox, target, join, scale = buildScale(getVisibleFeat
   const x = viewBox[0] + clamp(state.insetPosition?.x ?? 0.72, 0, 1) * (viewBox[2] - width), y = viewBox[1] + clamp(state.insetPosition?.y ?? 0.62, 0, 1) * (viewBox[3] - height);
   const inset = createSvgElement("g", { class: "map-inset", "pointer-events": "none", "aria-label": `Detail inset: ${name}` });
   inset.appendChild(createSvgElement("rect", { x, y, width, height, rx: padding, fill: state.legendBackgroundColor, stroke: state.legendTextColor, "stroke-width": 0.7, "vector-effect": "non-scaling-stroke" }));
-  const title = createSvgElement("text", { x: x + padding, y: y + heading * 1.5, "font-size": heading, fill: state.legendTextColor, "font-family": "Segoe UI, Arial, sans-serif" });
+  const title = createSvgElement("text", { x: x + padding, y: y + heading * 1.5, "font-size": heading, fill: state.legendTextColor, "font-family": mapFontFamily() });
   title.textContent = name; inset.appendChild(title);
   const box = fitExportViewBox([bounds.minX - bounds.width * 0.05, bounds.minY - bounds.height * 0.05, Math.max(0.000001, bounds.width * 1.1), Math.max(0.000001, bounds.height * 1.1)], width - padding * 2, height - heading * 2.4 - padding);
   const content = createSvgElement("svg", { x: x + padding, y: y + heading * 2.1, width: width - padding * 2, height: height - heading * 2.4 - padding, viewBox: box.join(" "), preserveAspectRatio: "xMidYMid meet" });

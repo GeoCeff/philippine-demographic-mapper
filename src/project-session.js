@@ -93,7 +93,7 @@ function applySessionState(settings, drafts = []) {
   cancelMapGesture?.();
   Object.assign(state, candidate);
   state.selectedCode = null;
-  layoutEditor.enabled = false;
+  layoutEditor.enabled = layoutEditor.design;
   resetWorkspaceEdits();
   for (const [code, draft] of drafts) {
     if (/^(?:\d{10}|NAMRIA_[A-Za-z0-9_]+)$/.test(code) && draft && typeof draft.value === "string" && typeof draft.label === "string") workspaceUi.drafts.set(code, { value: draft.value.slice(0, 120), label: draft.label.slice(0, 160) });

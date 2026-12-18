@@ -35,7 +35,9 @@
     <script src="src/map-presentation.js" defer></script>
     <script src="src/statistics.js" defer></script>
     <script src="src/map-3d.js" defer></script>
+    <script src="src/map-points.js" defer></script>
     <script src="src/design.js" defer></script>
+    <script src="src/interactive-export.js" defer></script>
     <script src="src/ui.js" defer></script>
     <script src="src/project-session.js" defer></script>
     <script src="src/data-workspace.js" defer></script>
@@ -151,6 +153,18 @@
                 <div class="export-grid"><button id="applyImportButton" type="button" class="primary-button">Apply reviewed import</button><button id="cancelImportButton" type="button">Cancel import</button></div>
                 <button id="downloadImportReviewButton" type="button">Download complete matching review</button>
               </div>
+              <details id="pointsDetails" class="more-options"><summary>Points on the map</summary><div class="disclosure-content">
+                <p class="note">Add schools, clinics or events from a CSV with latitude and longitude columns. A name column is optional.</p>
+                <label class="file-upload"><span>Add points from CSV</span><input id="pointsInput" type="file" accept=".csv,text/csv" aria-label="Add points from CSV"></label>
+                <p id="pointsStatus" class="note" role="status"></p>
+                <div id="pointsOptions" class="field-group" hidden>
+                  <label class="field"><span>Name in the legend</span><input id="pointsLabelInput" type="text" maxlength="60"></label>
+                  <label class="field color-field"><span>Color</span><input id="pointColorInput" type="color"></label>
+                  <label class="field range-field"><span>Size</span><input id="pointSizeInput" type="range" min="0.5" max="3" step="0.1"></label>
+                  <label class="toggle"><input id="pointLabelsInput" type="checkbox"><span>Show names</span></label>
+                  <button id="clearPointsButton" type="button">Remove points</button>
+                </div>
+              </div></details>
               <details id="quickFactsDetails" class="more-options" hidden><summary>Quick facts</summary><div class="disclosure-content"><dl id="quickFacts" class="place-facts"></dl></div></details>
               <p id="importProvenanceNotice" class="note"></p>
               <p id="dataKindNotice" class="note">No data added yet.</p>
@@ -217,6 +231,7 @@
                 <p id="view3dStatus" class="note" role="status"></p>
               </div>
               <label class="toggle"><input id="landShadowInput" type="checkbox"><span>Shadow under the land</span></label>
+              <label class="field"><span>Font</span><select id="mapFontSelect"></select></label>
               <button id="colorNeighborsButton" type="button" title="Replaces your category groups; Undo restores them">Color every place differently</button>
               <div id="categoryControls" class="field-group" hidden>
                 <p class="note">Named color groups are independent of your statistics. Only groups used in this area appear in the legend.</p>
@@ -232,7 +247,8 @@
                 <p id="categoryStatus" class="note" role="status"></p>
               </div>
               <div id="statisticsColors" class="field-group">
-                <label class="field"><span>Show numbers as</span><select id="symbolSelect"><option value="fill">Shaded places · best for rates</option><option value="bubbles">Bubbles · best for totals</option></select></label>
+                <label class="field"><span>Show numbers as</span><select id="symbolSelect"><option value="fill">Shaded places · best for rates</option><option value="bubbles">Bubbles · best for totals</option><option value="both">Both · two statistics</option></select></label>
+                <div id="bubbleDataField" class="field-group" hidden><label class="field"><span>Circles show</span><select id="bubbleDataSelect"></select></label><p id="bubbleDataStatus" class="note" role="status"></p></div>
                 <label class="field"><span>Color palette</span><select id="paletteSelect"></select></label>
                 <div id="palettePreview" class="palette-preview" aria-hidden="true"></div>
                 <label class="toggle"><input id="reverseColorsInput" type="checkbox"><span>Reverse colors</span></label>
@@ -341,13 +357,14 @@
             </section>
 
             <section id="panel-design" class="task-panel" role="tabpanel" aria-labelledby="tab-design" tabindex="0" hidden>
-              <p class="note">Drag items on the page. Arrow keys move the selected one. Numbers update when your data changes.</p>
-              <div id="designLayouts" class="field-group"><h3>Start from a layout</h3><div class="export-grid"><button type="button" data-layout="infographic">Infographic</button><button type="button" data-layout="poster">Dark poster</button><button type="button" data-layout="social">Social post</button></div></div>
-              <div id="designAdd" class="field-group"><h3>Add</h3><div class="export-grid"><button type="button" data-add="text">Text</button><button type="button" data-add="number">Big number</button><button type="button" data-add="list">Top places</button><button type="button" data-add="facts">Fact box</button><button type="button" data-add="box">Rectangle</button><button type="button" data-add="circle">Circle</button><button type="button" data-add="line">Line</button><label class="file-upload"><span>Picture</span><input id="designPictureInput" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Add a picture"></label></div></div>
+              <p class="note">Drag items on the page. Use the handles to resize or turn the selected one; arrow keys move it. Numbers update when your data changes.</p>
+              <div id="designLayouts" class="field-group"><h3>Start from a layout</h3><div class="export-grid"><button type="button" data-layout="infographic">Infographic</button><button type="button" data-layout="poster">Dark poster</button><button type="button" data-layout="social">Social post</button><button type="button" data-layout="report">Report figure</button><button type="button" data-layout="compare">Compare years</button></div></div>
+              <div id="designAdd" class="field-group"><h3>Add</h3><div class="export-grid"><button type="button" data-add="text">Text</button><button type="button" data-add="number">Big number</button><button type="button" data-add="list">Top places</button><button type="button" data-add="facts">Fact box</button><button type="button" data-add="box">Rectangle</button><button type="button" data-add="circle">Circle</button><button type="button" data-add="line">Line</button><button type="button" data-add="callout">Callout</button><button type="button" data-add="map">Small map</button><label class="file-upload"><span>Picture</span><input id="designPictureInput" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Add a picture"></label></div></div>
               <p id="designStatus" class="note" role="status"></p>
               <div id="designEditor" class="field-group" hidden><h3>Selected item</h3>
-                <label id="designTextField" class="field"><span>Text</span><textarea id="designTextInput" rows="2" maxlength="1000"></textarea></label><label id="designSourceField" class="field"><span>Shows</span><select id="designSourceSelect"></select></label><label id="designSizeField" class="field"><span>Text size</span><input id="designSizeInput" type="number" min="6" max="160"></label>
+                <label id="designTextField" class="field"><span>Text</span><textarea id="designTextInput" rows="2" maxlength="1000"></textarea></label><label id="designSourceField" class="field"><span>Shows</span><select id="designSourceSelect"></select></label><label id="designSharedField" class="toggle"><input id="designSharedInput" type="checkbox"><span>Use the main map's colors</span></label><div id="designPlaceField" class="field-group"><label class="field"><span>Points to</span><select id="designPlaceSelect"></select></label><button id="designPickButton" type="button">Choose on the map</button></div><label id="designFontField" class="field"><span>Font</span><select id="designFontSelect"></select></label><label id="designSizeField" class="field"><span>Text size</span><input id="designSizeInput" type="number" min="6" max="160"></label>
                 <div class="export-grid"><label id="designWidthField" class="field"><span>Width</span><input id="designWidthInput" type="number" min="4" max="1500"></label><label id="designHeightField" class="field"><span>Height</span><input id="designHeightInput" type="number" min="1" max="1500"></label></div>
+                <label class="field"><span>Rotation in degrees</span><input id="designRotationInput" type="number" min="-180" max="180" step="5"></label>
                 <label id="designColorField" class="field color-field"><span>Color</span><input id="designColorInput" type="color"></label>
                 <div class="export-grid"><button id="designForwardButton" type="button">Bring forward</button><button id="designBackwardButton" type="button">Send backward</button><button id="designCopyButton" type="button">Duplicate</button><button id="designRemoveButton" type="button">Delete</button></div>
               </div>
@@ -357,7 +374,7 @@
             <section id="panel-export" class="task-panel" role="tabpanel" aria-labelledby="tab-export" tabindex="0" hidden>
               <p class="note">Pan and zoom to frame your map.</p>
               <label class="toggle"><input id="pagePreviewInput" type="checkbox"><span>Preview export page</span></label>
-              <label class="field"><span>Format</span><select id="exportFormatSelect"><option value="png">PNG image</option><option value="jpeg">JPEG image · solid background</option><option value="svg">SVG vector image</option></select></label>
+              <label class="field"><span>Format</span><select id="exportFormatSelect"><option value="png">PNG image</option><option value="jpeg">JPEG image · solid background</option><option value="svg">SVG vector image</option><option value="html">Interactive web page</option></select></label>
               <label class="field"><span>Size</span><select id="exportSizeSelect"><option value="square">Square · 1600 × 1600</option><option value="portrait" selected>Portrait · 1600 × 2000</option><option value="report">Report · 2400 × 1800</option><option value="custom">Custom size</option></select></label>
               <div id="customExportSize" class="export-grid" hidden>
                 <label class="field"><span>Width in pixels</span><input id="exportWidthInput" type="number" min="640" max="5000" step="10" value="1600"></label>
@@ -365,7 +382,7 @@
               </div>
               <button id="downloadMapButton" class="primary-button full-width" type="button">Download PNG</button>
               <button id="printMapButton" type="button">Print / Save as PDF…</button>
-              <p class="note">For a PDF, choose Save as PDF in the print dialog. JPEG always includes the background color.</p>
+              <p class="note">For a PDF, choose Save as PDF in the print dialog. JPEG always includes the background color. An interactive web page has hover details, zoom and a data table in one file.</p>
               <p id="exportStatus" class="note" role="status"></p>
               <details class="more-options"><summary>Batch export areas</summary><div class="disclosure-content">
                 <p class="note">Exports the current map level for each selected area into one ZIP, fitted to each area. Hidden/isolation settings still apply. Your current map is restored on completion or cancel.</p>
@@ -424,6 +441,7 @@
             <section id="startChoices" class="start-choices" aria-labelledby="startTitle" hidden>
               <h3 id="startTitle">What do you want to show?</h3>
               <button id="startPopulationButton" class="primary-button" type="button">2024 population density</button>
+              <button id="startCityButton" type="button">My city or town, by barangay</button>
               <button id="startImportButton" type="button">Numbers from my spreadsheet</button>
               <button id="startCategoriesButton" type="button">Places I color by hand</button>
               <button id="closeStartButton" class="text-button" type="button">Just look around</button>
@@ -496,6 +514,12 @@
       <p class="note">Group identifiers are remapped safely. Current drafts remain in this session; applied content is saved in project files.</p>
       <p id="mergeProjectError" class="note" role="alert"></p>
       <div class="dialog-actions"><button id="cancelMergeProjectButton" type="button">Cancel</button><button id="applyMergeProjectButton" class="primary-button" type="button">Merge content</button></div>
+    </dialog>
+    <dialog id="cityStartDialog" aria-labelledby="cityStartTitle">
+      <h2 id="cityStartTitle">Which city or town?</h2>
+      <form id="cityStartForm"><label class="field"><span>City or municipality</span><input id="cityStartInput" type="text" list="cityStartOptions" autocomplete="off" required></label><datalist id="cityStartOptions"></datalist>
+        <p id="cityStartStatus" class="note" role="status"></p>
+        <div class="dialog-actions"><button id="cancelCityStartButton" type="button">Cancel</button><button class="primary-button" type="submit">Show barangays</button></div></form>
     </dialog>
     <dialog id="newProjectDialog" aria-labelledby="newProjectTitle">
       <h2 id="newProjectTitle">Start a new map?</h2>

@@ -21,7 +21,7 @@ const sortedScaleValues = new WeakMap();
 function sortedValuesFor(features, valueByCode) {
   const cached = sortedScaleValues.get(valueByCode);
   if (cached?.features === features && cached.size === valueByCode.size) return cached.values;
-  const values = [...new Set(features.map((feature) => feature.code))].map((code) => valueByCode.get(code)).filter(Number.isFinite).sort((a, b) => a - b);
+  const values = [...new Set(features.map((feature) => feature.code))].map((code) => valueByCode.get(code)).concat(typeof sharedMapValues === "function" ? sharedMapValues(valueByCode) : []).filter(Number.isFinite).sort((a, b) => a - b);
   sortedScaleValues.set(valueByCode, { features, size: valueByCode.size, values });
   return values;
 }

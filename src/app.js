@@ -344,6 +344,7 @@ function parseImportedCsv(text, overrides = {}) {
 }
 
 function render() {
+  if (typeof sourceJoins !== "undefined") sourceJoins.clear();
   const scope = getScope();
   if (!scope.allowedLevels.includes(state.level)) {
     state.level = scope.preferredLevel;
@@ -657,6 +658,7 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
   if (!mapSpatialIndex && typeof appendMapEditingSelection === "function") appendMapEditingSelection(geography, visibleFeatures);
   renderBubbles(visibleFeatures, join, viewBox, geography);
   renderPlaceLabels(visibleFeatures, join, viewBox, geography);
+  if (typeof renderPoints === "function") renderPoints(viewBox, geography);
   const layout = createSvgElement("g", { class: "map-layout" });
   el.mapSvg.appendChild(layout);
   renderNavigationLayout(focusedLayoutItem);
@@ -770,10 +772,15 @@ function largestBubble(features, join) { return features.reduce((max, feature) =
 function bubbleRadius(value, largest, viewBox) { return largest > 0 && value > 0 ? Math.min(viewBox[2], viewBox[3]) * 0.04 * Math.sqrt(value / largest) : 0; }
 
 function renderBubbles(features, join, viewBox, target, largest = largestBubble(features, join), scale = 1) {
-  if (state.symbol !== "bubbles" || state.mapMode === "categories") return;
+  if (!["bubbles", "both"].includes(state.symbol) || state.mapMode === "categories") return;
+  if (state.symbol === "both") {
+    if (!(join = bubbleJoin())) return;
+    // An inset uses the same circle sizes as the main map.
+    largest = largestBubble(scale === 1 ? features : getVisibleFeatures(), join);
+  }
   // ponytail: the 2,000 largest circles; smaller ones would be specks behind them.
   const places = features.filter((feature) => join.valueByCode.get(feature.code) > 0).sort((a, b) => join.valueByCode.get(b.code) - join.valueByCode.get(a.code)).slice(0, 2000);
-  const group = createSvgElement("g", { class: "map-bubbles", "pointer-events": "none", fill: bubbleColor(), "fill-opacity": 0.65, stroke: "#ffffff" });
+  const group = createSvgElement("g", { class: "map-bubbles", "pointer-events": "none", fill: bubbleColor(), "fill-opacity": 0.65, stroke: state.symbol === "both" && bubbleColor() === "#f4f1ea" ? "#1b1d21" : "#ffffff" });
   for (const feature of places) {
     const cache = cachedFeatureGeometry(feature);
     if (!Object.hasOwn(cache, "labelPoint")) cache.labelPoint = labelPointForFeature(feature);
@@ -782,29 +789,31 @@ function renderBubbles(features, join, viewBox, target, largest = largestBubble(
   target.appendChild(group);
 }
 
-function bubbleColor() { const colors = state.customColors.length ? state.customColors : PALETTES[state.palette].colors; return colors[Math.max(0, colors.length - 2)]; }
+// With two statistics, colors show the main one and circles the other.
+function bubbleJoin() { return typeof joinForSource === "function" ? joinForSource(state.bubbleData) : null; }
+function bubbleColor() { if (state.symbol === "both") return relativeLuminance(hexToChannels(state.backgroundColor)) < 0.2 ? "#f4f1ea" : "#1d2a3a"; const colors = state.customColors.length ? state.customColors : PALETTES[state.palette].colors; return colors[Math.max(0, colors.length - 2)]; }
 
 function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
   if (!state.showMapLegend) return;
   const entries = legendEntries(scale, features, join, viewBox);
   if (!entries.length) return;
-  const unit = layoutUnitsPerPixel(viewBox), size = 12 * unit * state.legendScale, padding = size * 0.8;
+  const unit = layoutUnitsPerPixel(viewBox), size = 12 * unit * state.legendScale, padding = size * 0.8, glyph = size * 0.58 * mapFont().wide, boldGlyph = size * 0.62 * mapFont().wide;
   const symbolWidth = Math.max(size * 2, ...entries.map((entry) => (entry.radius || 0) * 2)), textLeft = symbolWidth + size * 0.8;
   const columns = Math.max(1, Math.min(Number(state.legendColumns) || 1, entries.length, Math.floor(viewBox[2] * 0.85 / (110 * unit)) || 1));
   // On narrow country maps the legend fits in the sea west of Luzon, which has more room than the northeast corner.
-  const beside = el.mapSvg.getBoundingClientRect().width < 600 && getScope().type === "country" && columns === 1;
-  const maxColumnWidth = Math.min(260 * unit, viewBox[2] * (beside ? 0.39 : 0.85) / columns), maxChars = Math.max(3, Math.floor((maxColumnWidth - padding * 2 - textLeft) / (size * 0.58)));
+  const beside = layoutCanvasWidth() < 600 && getScope().type === "country" && columns === 1;
+  const maxColumnWidth = Math.min(260 * unit, viewBox[2] * (beside ? 0.39 : 0.85) / columns), maxChars = Math.max(3, Math.floor((maxColumnWidth - padding * 2 - textLeft) / glyph));
   const heading = state.legendTitle.trim() || (state.mapMode === "categories" ? "Categories" : statisticHeading());
-  const titleLines = wrapLayoutText(heading, Math.max(3, Math.floor((maxColumnWidth * columns - padding * 2) / (size * 0.62))));
+  const titleLines = wrapLayoutText(heading, Math.max(3, Math.floor((maxColumnWidth * columns - padding * 2) / boldGlyph)));
   const rows = entries.map((entry) => ({ ...entry, lines: wrapLayoutText(entry.label, maxChars) }));
   const columnWidth = Math.min(maxColumnWidth, Math.max(
-    ...rows.flatMap((row) => row.lines.map((line) => padding * 2 + textLeft + line.length * size * 0.58)),
-    ...titleLines.map((line) => (padding * 2 + line.length * size * 0.62) / columns)
+    ...rows.flatMap((row) => row.lines.map((line) => padding * 2 + textLeft + line.length * glyph)),
+    ...titleLines.map((line) => (padding * 2 + line.length * boldGlyph) / columns)
   ));
   const rowsPerColumn = Math.ceil(rows.length / columns), rowHeight = (row) => Math.max(1.5 * size, (row.lines.length * 1.2 + 0.3) * size, (row.radius || 0) * 2.1);
   const width = columnWidth * columns;
   const height = padding * 2 + titleLines.length * size * 1.25 + size * 0.5 + Math.max(...Array.from({ length: columns }, (_, index) => rows.slice(index * rowsPerColumn, (index + 1) * rowsPerColumn).reduce((sum, row) => sum + rowHeight(row), 0)));
-  const legend = createSvgElement("g", { class: "map-export-legend", "font-family": "Segoe UI, Arial, sans-serif", "font-size": size, fill: state.legendTextColor });
+  const legend = createSvgElement("g", { class: "map-export-legend", "font-family": mapFontFamily(), "font-size": size, fill: state.legendTextColor });
   legend.appendChild(createSvgElement("rect", { x: 0, y: 0, width, height, rx: size * 0.4, fill: state.legendBackgroundColor, "fill-opacity": state.legendBackgroundOpacity }));
   let top = padding;
   titleLines.forEach((line) => { const text = createSvgElement("text", { x: padding, y: top + size, "font-weight": 700 }); text.textContent = line; legend.appendChild(text); top += size * 1.25; });
@@ -813,11 +822,11 @@ function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
   rows.forEach((row, rowIndex) => {
     const column = Math.floor(rowIndex / rowsPerColumn), left = padding + column * columnWidth;
     if (rowIndex % rowsPerColumn === 0) top = rowTop;
-    legend.appendChild(row.radius ? createSvgElement("circle", { cx: left + symbolWidth / 2, cy: top + rowHeight(row) / 2, r: row.radius, fill: row.color, "fill-opacity": 0.65 }) : createSvgElement("rect", { x: left, y: top, width: size * 2, height: size * 1.2, fill: row.color, stroke: state.legendTextColor, "stroke-opacity": 0.3, "stroke-width": 0.6, "vector-effect": "non-scaling-stroke" }));
+    legend.appendChild(row.radius ? createSvgElement("circle", { cx: left + symbolWidth / 2, cy: top + rowHeight(row) / 2, r: row.radius, fill: row.color, "fill-opacity": row.solid ? 1 : 0.65 }) : createSvgElement("rect", { x: left, y: top, width: size * 2, height: size * 1.2, fill: row.color, stroke: state.legendTextColor, "stroke-opacity": 0.3, "stroke-width": 0.6, "vector-effect": "non-scaling-stroke" }));
     row.lines.forEach((line, index) => { const text = createSvgElement("text", { x: left + textLeft, y: top + (row.radius ? rowHeight(row) / 2 + size * 0.35 : size) + size * index * 1.2 }); text.textContent = line; legend.appendChild(text); });
     top += rowHeight(row);
   });
-  const canvasWidth = el.mapSvg.getBoundingClientRect().width;
+  const canvasWidth = layoutCanvasWidth();
   const textBottom = [...target.querySelectorAll('[data-layout-item="title"], [data-layout-item="subtitle"]')].reduce((bottom, node) => {
     const metrics = layoutItemMetrics.get(node);
     return Math.max(bottom, Number(node.getAttribute("data-layout-y")) + (metrics?.height || 0) / viewBox[3]);
@@ -826,6 +835,15 @@ function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
 }
 
 function legendEntries(scale, features, join, viewBox = null) {
+  const entries = colorLegendEntries(scale, features, join, viewBox);
+  if (!viewBox) return entries;
+  const circles = state.symbol === "both" && state.mapMode !== "categories" ? bubbleJoin() : null, largest = circles ? largestBubble(features, circles) : 0;
+  if (largest > 0) for (const value of [largest, Number((largest / 5).toPrecision(1))]) entries.push({ color: bubbleColor(), radius: bubbleRadius(value, largest, viewBox), label: value === largest ? `${sourceLabel(state.bubbleData)}: ${formatNumber(value)}` : formatNumber(value), index: -1 });
+  if (state.points.length && typeof pointRadius === "function") entries.push({ color: state.pointColor, radius: pointRadius(viewBox), solid: true, label: state.pointsLabel.trim() || "Points", index: -1 });
+  return entries;
+}
+
+function colorLegendEntries(scale, features, join, viewBox = null) {
   if (state.mapMode === "categories") {
     const used = new Set(features.map((feature) => categoryForPlace(feature.code)?.id));
     const entries = state.categoryGroups.filter((group) => used.has(group.id)).map((group) => ({ color: typeof categoryPatternFill === "function" ? categoryPatternFill(group) : group.color, label: group.name, index: -1 }));
@@ -843,14 +861,16 @@ function legendEntries(scale, features, join, viewBox = null) {
   const min = scale.domain?.[0] ?? (values.length ? Math.min(...values) : 0), max = scale.domain?.[1] ?? (values.length ? Math.max(...values) : 0);
   const entries = values.length ? scale.colors.map((color, index) => {
     const automatic = state.classification === "highlight" ? "With statistic" : scale.labels?.length === scale.colors.length + 1
-      ? `${scale.labels[index]} – ${scale.labels[index + 1]}` : formatNumber(min + (max - min) * index / Math.max(1, scale.colors.length - 1));
+      ? scale.labels[index] === "−∞" ? `${scale.labels[index + 1]} or less` : scale.labels[index + 1] === "+∞" ? `Over ${scale.labels[index]}` : `${scale.labels[index]} – ${scale.labels[index + 1]}` : formatNumber(min + (max - min) * index / Math.max(1, scale.colors.length - 1));
     return { color, label: state.legendLabels[index]?.trim() || automatic, autoLabel: automatic, index };
   }) : [];
   if (state.legendShowMissing && features.some((feature) => !Number.isFinite(join.valueByCode.get(feature.code)))) entries.push({ color: state.missingColor, label: state.legendMissingLabel.trim() || "No statistic", index: -1 });
   return entries;
 }
 
-function layoutUnitsPerPixel(viewBox) { return viewBox[2] / Math.max(1, el.mapSvg.getBoundingClientRect().width); }
+// Once a page holds design items, text follows the page instead of the screen, so a design looks the same on a phone and in files.
+function layoutUnitsPerPixel(viewBox) { return state.designItems.length ? Math.sqrt(viewBox[2] * viewBox[3]) / 620 : viewBox[2] / Math.max(1, el.mapSvg.getBoundingClientRect().width); }
+function layoutCanvasWidth() { return state.designItems.length ? 1000 : el.mapSvg.getBoundingClientRect().width; }
 
 function wrapLayoutText(text, length) {
   return String(text).split(/\r?\n/).flatMap((paragraph) => {
@@ -874,7 +894,8 @@ function addLayoutItem(id, group, viewBox, target, fallback, defaultPosition) {
   const box = measured?.width > 0 && measured?.height > 0 ? measured : { x: 0, y: 0, ...fallback };
   const margin = 6 * layoutUnitsPerPixel(viewBox);
   const fit = Math.max(0.001, Math.min(1, (viewBox[2] - margin * 2) / box.width, (viewBox[3] - margin * 2) / box.height));
-  layoutItemMetrics.set(group, { box, fit, width: box.width * fit, height: box.height * fit, viewBox });
+  const rotation = state.designItems.find((item) => item.id === id)?.rotation || 0;
+  layoutItemMetrics.set(group, { box, fit, rotation, width: box.width * fit, height: box.height * fit, viewBox });
   positionLayoutItem(group, state.layoutPositions[id] || defaultPosition);
   if (layoutEditor.enabled) {
     group.setAttribute("tabindex", "0"); group.setAttribute("role", "button");
@@ -886,17 +907,17 @@ function addLayoutItem(id, group, viewBox, target, fallback, defaultPosition) {
 function positionLayoutItem(group, position) {
   const metrics = layoutItemMetrics.get(group);
   if (!metrics) return null;
-  const { box, fit, width, height, viewBox: [x, y, canvasWidth, canvasHeight] } = metrics;
+  const { box, fit, rotation, width, height, viewBox: [x, y, canvasWidth, canvasHeight] } = metrics;
   const marginX = Math.min(0.02, 6 / Math.max(1, el.mapSvg.getBoundingClientRect().width));
   const marginY = marginX * canvasWidth / canvasHeight;
   const next = { x: clamp(position.x, marginX, Math.max(marginX, 1 - width / canvasWidth - marginX)), y: clamp(position.y, marginY, Math.max(marginY, 1 - height / canvasHeight - marginY)) };
-  group.setAttribute("transform", `translate(${x + next.x * canvasWidth} ${y + next.y * canvasHeight}) scale(${fit}) translate(${-box.x} ${-box.y})`);
+  group.setAttribute("transform", `translate(${x + next.x * canvasWidth} ${y + next.y * canvasHeight}) scale(${fit}) translate(${-box.x} ${-box.y})${rotation ? ` rotate(${rotation} ${box.x + box.width / 2} ${box.y + box.height / 2})` : ""}`);
   group.setAttribute("data-layout-x", next.x); group.setAttribute("data-layout-y", next.y);
   return next;
 }
 
 function selectLayoutItem(id) {
-  if (!["legend", "title", "subtitle", "source"].includes(id) && !(typeof isDesignItem === "function" && isDesignItem(id))) return;
+  if (id && !["legend", "title", "subtitle", "source"].includes(id) && !(typeof isDesignItem === "function" && isDesignItem(id))) return;
   layoutEditor.selected = id;
   el.mapSvg.querySelectorAll("[data-layout-item]").forEach((group) => group.classList.toggle("is-layout-selected", group.getAttribute("data-layout-item") === id));
   syncLayoutControls();
@@ -904,6 +925,7 @@ function selectLayoutItem(id) {
 }
 
 function setLayoutEditMode(enabled) {
+  if (layoutEditor.design && !enabled && workspaceUi.activePanel === "design") { selectLayoutItem(""); return; }
   layoutEditor.design = false;
   if (enabled && typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect") setMapEditingTool("inspect");
   if (enabled && workspaceUi.categoryPaint) setCategoryPaint(false);
@@ -928,6 +950,7 @@ function moveLayoutItem(id, position) {
   if (!group) return;
   const next = positionLayoutItem(group, position);
   if (next) state.layoutPositions[id] = next;
+  if (typeof updateCalloutLines === "function") updateCalloutLines();
   selectLayoutItem(id);
 }
 
@@ -992,6 +1015,7 @@ function moveMapViewport(box) {
   const [x, y, width] = mapPaintedViewBox, scale = width / box[2];
   geography.style.transform = `translate(${x - box[0] * scale}px, ${y - box[1] * scale}px) scale(${scale})`;
   renderBatchedGeography(geography);
+  if (typeof updateCalloutLines === "function") updateCalloutLines();
 }
 
 function settleMapViewport() { if (mapPaintedViewBox) updateMapViewport(mapViewBox); }
@@ -1015,6 +1039,7 @@ function updateMapViewport(box) {
     layout.setAttribute("transform", `translate(${box[0]} ${box[1]}) scale(${box[2] / width} ${box[3] / height}) translate(${-x} ${-y})`);
   }
   renderBatchedGeography();
+  if (typeof updateCalloutLines === "function") updateCalloutLines();
 }
 
 function refreshNavigationLabels() {
@@ -1023,7 +1048,7 @@ function refreshNavigationLabels() {
   mapLabelTimer = null;
   const geography = el.mapSvg.querySelector(".map-geography");
   if (!geography || !renderedJoin) return;
-  geography.querySelectorAll(".map-label, .map-bubbles").forEach((node) => node.remove());
+  geography.querySelectorAll(".map-label, .map-bubbles, .map-points").forEach((node) => node.remove());
   const width = borderWidthFor(renderedFeatures, mapViewBox, mapCanvasSize?.width || 900);
   if (width !== renderedBorderWidth) {
     renderedBorderWidth = width;
@@ -1031,6 +1056,7 @@ function refreshNavigationLabels() {
   }
   renderBubbles(renderedFeatures, renderedJoin, mapViewBox, geography);
   renderPlaceLabels(renderedFeatures, renderedJoin, mapViewBox, geography);
+  if (typeof renderPoints === "function") renderPoints(mapViewBox, geography);
   maybeLoadViewportBoundaryDetail();
 }
 
@@ -1104,6 +1130,7 @@ function bindMapNavigation() {
     if (el.mapSvg.hasPointerCapture?.(event.pointerId)) el.mapSvg.releasePointerCapture(event.pointerId);
     el.mapSvg.classList.remove("is-panning");
     if (finished.layoutId) {
+      if (layoutEditor.design) clearSnapGuides();
       if (event.type === "pointercancel") {
         if (finished.savedPosition) state.layoutPositions[finished.layoutId] = finished.savedPosition;
         else delete state.layoutPositions[finished.layoutId];
@@ -1118,7 +1145,9 @@ function bindMapNavigation() {
     if (typeof consumeMapEditingClick === "function" && consumeMapEditingClick(event)) return;
     if (layoutEditor.enabled) {
       const item = event.target.closest?.("[data-layout-item]");
+      if (layoutEditor.picking && !item && pickCalloutPlace(mapFeatureFromEvent(event))) return;
       if (item) selectLayoutItem(item.getAttribute("data-layout-item"));
+      else if (layoutEditor.design) selectLayoutItem("");
       return;
     }
     const feature = mapFeatureFromEvent(event);
@@ -1210,7 +1239,8 @@ function bindMapNavigation() {
       if (moved) {
         if (drag.layoutId) {
           const rect = el.mapSvg.getBoundingClientRect();
-          moveLayoutItem(drag.layoutId, { x: drag.position.x + dx / rect.width, y: drag.position.y + dy / rect.height });
+          const position = { x: drag.position.x + dx / rect.width, y: drag.position.y + dy / rect.height };
+          moveLayoutItem(drag.layoutId, layoutEditor.design && !event.altKey ? snapLayoutPosition(drag.layoutId, position) : position);
         } else {
           const matrix = drag.inverse;
           moveMapViewport([drag.box[0] - dx * matrix.a - dy * matrix.c, drag.box[1] - dx * matrix.b - dy * matrix.d, drag.box[2], drag.box[3]]);
@@ -1246,7 +1276,7 @@ function bindMapNavigation() {
 
 function renderLayoutText(viewBox, target = el.mapSvg) {
   const unit = layoutUnitsPerPixel(viewBox), width = viewBox[2], height = viewBox[3];
-  const narrow = el.mapSvg.getBoundingClientRect().width < 600;
+  const narrow = layoutCanvasWidth() < 600, wide = mapFont().wide;
   let nextY = 0.025;
   const metric = activeMetricDetails();
   const source = [state.sourceNote, [metric.period, metric.source].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
@@ -1254,14 +1284,14 @@ function renderLayoutText(viewBox, target = el.mapSvg) {
     if (!content.trim()) continue;
     const size = baseSize * unit * state.layoutTextScale;
     const maxWidth = width * (id === "source" || narrow ? 0.9 : 0.62);
-    const lines = wrapLayoutText(content.trim(), Math.max(8, Math.floor(maxWidth / (size * 0.6))));
-    const group = createSvgElement("g", { "font-family": "Segoe UI, Arial, sans-serif", fill: state.layoutTextColor });
+    const lines = wrapLayoutText(content.trim(), Math.max(8, Math.floor(maxWidth / (size * 0.6 * wide))));
+    const group = createSvgElement("g", { "font-family": mapFontFamily(), fill: state.layoutTextColor });
     lines.forEach((line, index) => {
       const text = createSvgElement("text", { x: 0, y: size * (1 + index * 1.25), "font-size": size, "font-weight": weight });
       text.textContent = line;
       group.appendChild(text);
     });
-    const block = { width: Math.max(1, ...lines.map((line) => line.length)) * size * 0.6, height: size * (lines.length * 1.25) };
+    const block = { width: Math.max(1, ...lines.map((line) => line.length)) * size * 0.6 * wide, height: size * (lines.length * 1.25) };
     const position = id === "source" ? { x: 0.955 - block.width / width, y: 0.975 - block.height / height } : { x: 0.045, y: nextY };
     addLayoutItem(id, group, viewBox, target, block, position);
     if (id !== "source") nextY += (layoutItemMetrics.get(group)?.height || block.height) / height + 0.012;

@@ -127,7 +127,7 @@ function createFeatureLabel(feature, value, options = {}) {
     y: point.y,
     "text-anchor": "middle",
     "dominant-baseline": "middle",
-    "font-family": "Inter, Segoe UI, Arial, sans-serif",
+    "font-family": typeof state === "undefined" || state.mapFont === "system" ? "Inter, Segoe UI, Arial, sans-serif" : mapFontFamily(),
     "font-size": fontSize,
     "font-weight": 700,
     fill: "#17211b",
@@ -215,12 +215,15 @@ function placeSummaryMarkup(feature, value, join) {
   const color = state.mapMode === "categories" ? category?.color || state.missingColor : renderedScale ? getFeatureFill(feature, value, renderedScale) : "";
   const swatch = color ? `<span class="tooltip-swatch" style="background:${escapeAttr(color)}"></span>` : "";
   const customLabel = join ? customLabelForFeature(feature, join) : "";
+  const second = state.symbol === "both" && state.mapMode !== "categories" ? bubbleJoin()?.valueByCode.get(feature.code) : undefined;
+  const secondValue = Number.isFinite(second) ? `<strong>${formatNumber(second)}</strong>` : "";
   const statistic = hasValue ? `<strong>${formatNumber(value)}</strong>${metric.unit ? ` ${escapeHtml(metric.unit)}` : ""}` : "No statistic";
   return `
     <p class="tooltip-name">${escapeHtml(feature.name)}</p>
     <p class="tooltip-where">${escapeHtml([placeTypeLabel(feature), where].filter(Boolean).join(" · "))}</p>
     ${state.mapMode === "categories" ? `<p class="tooltip-value">${swatch}<span><strong>${escapeHtml(category?.name || "Unassigned")}</strong></span></p>` : ""}
     ${state.mapMode !== "categories" || hasValue ? `<p class="tooltip-value">${state.mapMode === "categories" ? "" : swatch}<span>${statistic}${hasValue && name && name.toLowerCase() !== "value" ? `<small>${escapeHtml(name)}</small>` : ""}</span></p>` : ""}
+    ${secondValue ? `<p class="tooltip-value"><span class="tooltip-swatch is-round" style="background:${escapeAttr(bubbleColor())}"></span><span>${secondValue}<small>${escapeHtml(sourceLabel(state.bubbleData))}</small></span></p>` : ""}
     ${customLabel ? `<p class="tooltip-label">${escapeHtml(customLabel)}</p>` : ""}
   `;
 }

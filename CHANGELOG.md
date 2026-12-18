@@ -4,6 +4,18 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### Interactive pages, points, comparisons and finer design tools
+
+- Export an interactive web page: one offline HTML file with hover details, zoom, keyboard support and a data table, for up to 3,000 places.
+- Add points such as schools or clinics from a CSV with latitude and longitude.
+- Show two statistics at once, with colors for one and circles for the other.
+- Resize and turn design items with handles, with guides that snap to the page and to other items.
+- Add callouts that point to a place, and small maps of another year or column that can share the main map's colors.
+- Add Report figure and Compare years layouts. Design text now scales with the page, so phones, large screens and files match.
+- Add Montserrat, Playfair Display, Bebas Neue and Geist as map fonts. Exported files carry the fonts they use.
+- Start from one city or town, by barangay.
+- Population and poverty change use fixed color groups around zero, so one extreme place no longer washes out the map.
+
 ### Design mode, 3D maps and more official numbers
 
 - Add a Design tab: text, shapes, pictures, big numbers, top-place lists and fact boxes that follow the data, with three starter layouts.
