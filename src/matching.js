@@ -262,6 +262,7 @@ function featureMatchesLevel(feature, level) {
 
 function featureInScope(feature, scope) {
   if (scope.type === "country") return true;
+  if (scope.type === "mix") return [feature.code, feature.regionCode, feature.provinceCode, feature.cityCode].some((code) => scope.codes.has(code));
   if (scope.type === "region") {
     return feature.regionCode === scope.code || feature.code === scope.code;
   }
@@ -280,5 +281,7 @@ function featureByCode(code) {
 
 function getScope() {
   const scopes = getScopes();
+  const mix = state.scopeId?.startsWith("MIX-") && typeof mixScope === "function" && mixScope(state.scopeId, scopes);
+  if (mix) return mix;
   return scopes.find((scope) => scope.id === state.scopeId) || scopes[0];
 }

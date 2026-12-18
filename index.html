@@ -14,7 +14,7 @@
     <meta name="twitter:card" content="summary_large_image">
     <title>Philippine Map Maker</title>
     <meta name="color-scheme" content="light dark">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://gibs.earthdata.nasa.gov https://tiles.maps.eox.at; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
     <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
     <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="styles.css">
@@ -42,6 +42,11 @@
     <script src="src/design.js" defer></script>
     <script src="src/interactive-export.js" defer></script>
     <script src="src/ui.js" defer></script>
+    <script src="src/layouts.js" defer></script>
+    <script src="src/motion.js" defer></script>
+    <script src="src/areas.js" defer></script>
+    <script src="src/basemap.js" defer></script>
+    <script src="src/settings.js" defer></script>
     <script src="src/project-session.js" defer></script>
     <script src="src/data-workspace.js" defer></script>
     <script src="src/project-workspace.js" defer></script>
@@ -62,8 +67,10 @@
           <span id="projectDropStatus" class="project-save-status" role="status"></span>
         </label>
         <nav class="project-actions" aria-label="Project actions">
+          <button id="themeButton" class="icon-button icon-theme" type="button" title="Switch between light and dark">Switch between light and dark</button>
           <button id="undoProjectButton" class="icon-button icon-undo" type="button" title="Undo" disabled>Undo</button>
           <button id="redoProjectButton" class="icon-button icon-redo" type="button" title="Redo" disabled>Redo</button>
+          <button id="settingsButton" class="icon-button icon-settings" type="button" title="Settings">Settings</button>
           <button id="fileMenuButton" class="menu-button" type="button" popovertarget="fileMenu">File</button>
           <button id="openExportButton" class="primary-button" type="button">Export map</button>
         </nav>
@@ -73,7 +80,6 @@
           <button id="loadProjectButton" type="button" popovertarget="fileMenu" popovertargetaction="hide" title="Open an editable project file">Open project file</button>
           <button id="saveProjectButton" type="button" popovertarget="fileMenu" popovertargetaction="hide" title="Download an editable project file">Save project file</button>
           <button id="mergeProjectButton" type="button" popovertarget="fileMenu" popovertargetaction="hide" title="Review and combine another project's categories or statistics">Merge another project</button>
-          <label class="theme-control"><span>Theme</span><select id="themeSelect" aria-label="Interface theme" title="Interface theme; map and export colors stay as you set them"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
         </div>
         <input id="projectInput" type="file" accept=".json,application/json" hidden>
         <input id="mergeProjectInput" type="file" accept=".json,application/json" hidden>
@@ -93,16 +99,30 @@
             <button id="closeControlsButton" class="close-panel-button icon-button icon-close" type="button" aria-label="Close tools and return to map">Close</button>
           </header>
 
-          <div class="panel-scroll">
+          <div id="panelScroll" class="panel-scroll">
             <section id="panel-places" class="task-panel" role="tabpanel" aria-labelledby="tab-places" tabindex="0">
               <label class="field"><span>Map level</span><select id="levelSelect"></select></label>
               <label class="field"><span>Area</span><select id="scopeSelect" aria-describedby="areaHelp"></select></label>
+              <details id="areaMixer" class="more-options">
+                <summary>Combine areas</summary>
+                <div class="disclosure-content">
+                  <div id="areaGroups" class="segments" role="group" aria-label="Island groups"></div>
+                  <div id="areaMixChips" class="area-chips" role="group" aria-label="Areas on the map"></div>
+                  <label class="field"><span>Add regions, provinces or cities</span><input id="areaMixSearch" type="search" placeholder="e.g. Bohol" autocomplete="off"></label>
+                  <div id="areaMixList" class="area-list" role="group" aria-label="Areas to combine"></div>
+                </div>
+              </details>
               <label class="field">
                 <span>Search places</span>
                 <input id="geographySearchInput" type="search" list="geographyOptions" placeholder="Place name or code" aria-describedby="searchStatus" autocomplete="off">
                 <datalist id="geographyOptions"></datalist>
               </label>
               <p id="searchStatus" class="note" role="status"></p>
+              <section id="placeListSection" class="place-list-section" aria-labelledby="placeListTitle" hidden>
+                <header><h3 id="placeListTitle">Places</h3><span id="placeListUnit"></span></header>
+                <ul id="placeList" class="place-list"></ul>
+                <p id="placeListNote" class="note"></p>
+              </section>
               <details class="more-options">
                 <summary>Filter the area list</summary>
                 <div class="disclosure-content">
@@ -211,9 +231,10 @@
                   <p id="comparisonActiveNotice" class="note" role="status"></p>
                 </div>
               </details>
-              <details class="more-options">
-                <summary>Linked editable data table</summary>
-                <div class="disclosure-content">
+              <button id="openTableButton" class="table-button" type="button" aria-pressed="false">Show the full data table</button>
+              <details id="dataTableDetails" class="more-options">
+                <summary>Data table</summary>
+                <div id="dataTableBody" class="disclosure-content">
                   <label class="field"><span>Search table</span><input id="dataTableSearch" type="search" placeholder="Place, parent or code"></label>
                   <label class="field"><span>Rows</span><select id="dataTableFilter"><option value="all">All places in this area</option><option value="mapped">With statistic/category</option><option value="missing">Missing statistic/category</option><option value="selected">Selected place</option></select></label>
                   <p id="dataTableCount" class="note" role="status"></p>
@@ -224,18 +245,8 @@
             </section>
 
             <section id="panel-appearance" class="task-panel" role="tabpanel" aria-labelledby="tab-appearance" tabindex="0" hidden>
-              <label class="field"><span>Map colors</span><select id="mapModeSelect"><option value="statistics">Statistics</option><option value="categories">Categories · color places by hand</option></select></label>
               <label class="field"><span>Apply a style</span><select id="styleTemplateSelect"></select></label>
-              <label class="field"><span>View</span><select id="view3dSelect"><option value="flat">Flat</option><option value="raised">3D · raised map</option><option value="value">3D · height shows the number</option></select></label>
-              <div id="view3dOptions" class="field-group" hidden>
-                <label class="field range-field"><span>Turn</span><input id="view3dTurnInput" type="range" min="-60" max="60" value="-22"></label>
-                <label class="field range-field"><span>Viewing angle</span><input id="view3dTiltInput" type="range" min="25" max="80" value="45"></label>
-                <label class="field range-field"><span>Height</span><input id="view3dHeightInput" type="range" min="0.2" max="2.5" step="0.1" value="1"></label>
-                <p id="view3dStatus" class="note" role="status"></p>
-              </div>
-              <label class="toggle"><input id="landShadowInput" type="checkbox"><span>Shadow under the land</span></label>
-              <label class="field"><span>Font</span><select id="mapFontSelect"></select></label>
-              <button id="colorNeighborsButton" type="button" title="Replaces your category groups; Undo restores them">Color every place differently</button>
+              <label class="field"><span>Map colors</span><select id="mapModeSelect"><option value="statistics">Statistics</option><option value="categories">Categories · color places by hand</option></select></label>
               <div id="categoryControls" class="field-group" hidden>
                 <p class="note">Named color groups are independent of your statistics. Only groups used in this area appear in the legend.</p>
                 <label class="field"><span>Active category</span><select id="categoryGroupSelect"></select></label>
@@ -249,22 +260,64 @@
                 <p id="categoryPaintHelp" class="note">Painting is off by default. Turn it on, then click a place or focus its boundary and press Enter/Space. Drag to pan. Escape stops painting.</p>
                 <p id="categoryStatus" class="note" role="status"></p>
               </div>
-              <div id="statisticsColors" class="field-group">
+              <details class="more-options" open><summary>Colors</summary><div class="disclosure-content">
+                <div id="statisticsColors" class="field-group">
                 <label class="field"><span>Show numbers as</span><select id="symbolSelect"><option value="fill">Shaded places · best for rates</option><option value="bubbles">Bubbles · best for totals</option><option value="both">Both · two statistics</option></select></label>
                 <div id="bubbleDataField" class="field-group" hidden><label class="field"><span>Circles show</span><select id="bubbleDataSelect"></select></label><p id="bubbleDataStatus" class="note" role="status"></p></div>
                 <label class="field"><span>Color palette</span><select id="paletteSelect"></select></label>
                 <div id="palettePreview" class="palette-preview" aria-hidden="true"></div>
+                <div id="ownColors" class="own-colors" role="group" aria-label="Your own colors"><span>Your own colors</span><input type="color" aria-label="Lowest"><input type="color" aria-label="Middle"><input type="color" aria-label="Highest"></div>
                 <label class="toggle"><input id="reverseColorsInput" type="checkbox"><span>Reverse colors</span></label>
               </div>
-              <label class="field"><span>Label display</span><select id="labelModeSelect">
+                <div id="statisticsClassification">
+                  <label class="field"><span>Color grouping</span><select id="classificationSelect" aria-describedby="classificationHelp">
+                    <option value="equal">Equal value ranges</option>
+                    <option value="quantile">Equal numbers of places</option>
+                    <option value="natural">Natural breaks (Jenks)</option>
+                    <option value="continuous">Smooth color scale</option>
+                    <option value="highlight">Highlight places with values</option>
+                    <option value="custom">Custom break values</option>
+                  </select></label>
+                  <p id="classificationHelp" class="note">Equal value ranges split the full statistic range into equal-sized groups.</p>
+                  <div id="thresholdsField" hidden><label class="field"><span>Break values</span><input id="customThresholdsInput" type="text" value="" placeholder="10, 25, 50" aria-describedby="breakHelp"></label><p id="breakHelp" class="note">Separate values with commas.</p></div>
+                  <div id="binsField"><label class="field range-field"><span>Number of color groups <output id="binsOutput" for="binsInput">7</output></span><input id="binsInput" type="range" min="3" max="7" value="7"></label></div>
+                  </div>
+                <label class="field color-field"><span id="missingColorLabel">Missing-data color</span><input id="missingColorInput" type="color" value="#e8ebe6"></label>
+                <p id="contrastNote" class="note" role="status"></p>
+                <button id="colorNeighborsButton" type="button" title="Replaces your category groups; Undo restores them">Color every place differently</button>
+              </div></details>
+              <details class="more-options" open><summary>Background map</summary><div class="disclosure-content">
+                <div id="basemapChoices" class="look-choices" role="group" aria-label="Background map"></div>
+                <div class="field-group" data-page-part="Background map"></div>
+                <p id="basemapStatus" class="note" role="status"></p>
+              </div></details>
+              <details class="more-options" open><summary>Water</summary><div class="disclosure-content">
+                <div id="waterStyles" class="look-choices" role="group" aria-label="Water style"></div>
+                <label class="field color-field"><span>Sea color</span><input id="backgroundColorInput" type="color" value="#ffffff"></label>
+                <label class="toggle"><input id="transparentInput" type="checkbox"><span>No sea color (transparent)</span></label>
+                <div class="field-group" data-page-part="Water"></div>
+                <p class="note">Coast effects show on flat maps with up to 3,000 places.</p>
+              </div></details>
+              <details class="more-options"><summary>Land and borders</summary><div class="disclosure-content">
+                <label class="field"><span>Boundary preset</span><select id="borderPresetSelect"><option value="custom">Custom</option><option value="clean">Clean · subtle boundaries</option><option value="detailed">Detailed · clear boundaries</option><option value="print">Print · dark boundaries</option></select></label>
+                <label class="field color-field"><span>Boundary color</span><input id="borderColorInput" type="color" value="#ffffff"></label>
+                <label class="field"><span>Boundary width</span><input id="borderWidthInput" type="number" min="0" max="8" step="0.25" value="0.45"></label>
+                <div class="field-group" data-page-part="Land"></div>
+                <label class="toggle"><input id="landShadowInput" type="checkbox"><span>Shadow under the land</span></label>
+                <label class="field color-field"><span>Selected-place color</span><input id="highlightColorInput" type="color" value="#f05a41"></label>
+              </div></details>
+              <details class="more-options"><summary>Labels and font</summary><div class="disclosure-content">
+                <label class="field"><span>Label display</span><select id="labelModeSelect">
                 <option value="none">No labels</option><option value="name">Place names</option>
                 <option value="value">Statistics</option><option value="both">Names and statistics</option>
                 <option value="custom">Custom labels only</option>
                 <option value="callout">Small-place callouts</option>
               </select></label>
-              <label id="labelSizeField" class="field range-field"><span>Label size</span><input id="labelSizeInput" type="range" min="6" max="24" value="10"></label>
+                <label id="labelSizeField" class="field range-field"><span>Label size</span><input id="labelSizeInput" type="range" min="6" max="24" value="10"></label>
+                <p id="labelStatus" class="note">Dense labels may be hidden. Zoom in or select a place to see more.</p>
+                <label class="field"><span>Font</span><select id="mapFontSelect"></select></label>
+              </div></details>
               <label class="toggle"><input id="showMapLegendInput" type="checkbox" checked><span>Show legend on map and exports</span></label>
-              <p id="labelStatus" class="note">Dense labels may be hidden. Zoom in or select a place to see more.</p>
               <details id="legendDetails" class="more-options">
                 <summary>Legend</summary>
                 <div class="disclosure-content">
@@ -289,10 +342,8 @@
                   </details>
                 </div>
               </details>
-              <details class="more-options"><summary>Land and sea</summary><div class="disclosure-content"><p class="note">Shadow and coast effects show on flat maps with up to 3,000 places.</p><div class="field-group" data-page-part="Land and sea"></div></div></details>
-              <details class="more-options"><summary>Title and label style</summary><div class="disclosure-content"><div class="field-group" data-page-part="Title and labels"></div></div></details>
               <details class="more-options">
-                <summary>Map text and layout</summary>
+                <summary>Title and text</summary>
                 <div class="disclosure-content">
                   <label class="field"><span>Map title</span><input id="layoutTitleInput" type="text" value="Philippines by province" maxlength="240"></label>
                   <label class="field"><span>Subtitle</span><input id="layoutSubtitleInput" type="text" value="" maxlength="500"></label>
@@ -315,34 +366,18 @@
                   <button id="useSelectedInsetButton" type="button">Use selected place for inset</button>
                   <p id="insetStatus" class="note" role="status"></p>
                   <div class="export-grid"><label class="field"><span>Inset from left (%)</span><input id="insetXInput" type="number" min="0" max="100" value="72"></label><label class="field"><span>Inset from top (%)</span><input id="insetYInput" type="number" min="0" max="100" value="62"></label></div>
+                  <h3>Title and label details</h3><div class="field-group" data-page-part="Title and labels"></div>
                 </div>
               </details>
-              <details class="more-options">
-                <summary>Color groups, borders and background</summary>
-                <div class="disclosure-content">
-                  <div id="statisticsClassification">
-                  <label class="field"><span>Color grouping</span><select id="classificationSelect" aria-describedby="classificationHelp">
-                    <option value="equal">Equal value ranges</option>
-                    <option value="quantile">Equal numbers of places</option>
-                    <option value="natural">Natural breaks (Jenks)</option>
-                    <option value="continuous">Smooth color scale</option>
-                    <option value="highlight">Highlight places with values</option>
-                    <option value="custom">Custom break values</option>
-                  </select></label>
-                  <p id="classificationHelp" class="note">Equal value ranges split the full statistic range into equal-sized groups.</p>
-                  <div id="thresholdsField" hidden><label class="field"><span>Break values</span><input id="customThresholdsInput" type="text" value="" placeholder="10, 25, 50" aria-describedby="breakHelp"></label><p id="breakHelp" class="note">Separate values with commas.</p></div>
-                  <div id="binsField"><label class="field range-field"><span>Number of color groups <output id="binsOutput" for="binsInput">7</output></span><input id="binsInput" type="range" min="3" max="7" value="7"></label></div>
-                  </div>
-                  <label class="field"><span>Boundary preset</span><select id="borderPresetSelect"><option value="custom">Custom</option><option value="clean">Clean · subtle boundaries</option><option value="detailed">Detailed · clear boundaries</option><option value="print">Print · dark boundaries</option></select></label>
-                  <label class="field color-field"><span>Boundary color</span><input id="borderColorInput" type="color" value="#ffffff"></label>
-                  <label class="field"><span>Boundary width</span><input id="borderWidthInput" type="number" min="0" max="8" step="0.25" value="0.45"></label>
-                  <label class="field color-field"><span id="missingColorLabel">Missing-data color</span><input id="missingColorInput" type="color" value="#e8ebe6"></label>
-                  <label class="field color-field"><span>Selected-place color</span><input id="highlightColorInput" type="color" value="#f05a41"></label>
-                  <label class="field color-field"><span>Background color</span><input id="backgroundColorInput" type="color" value="#ffffff"></label>
-                  <label class="toggle"><input id="transparentInput" type="checkbox"><span>Transparent background</span></label>
-                  <p id="contrastNote" class="note" role="status"></p>
-                </div>
-              </details>
+              <details class="more-options"><summary>3D view</summary><div class="disclosure-content">
+                <label class="field"><span>View</span><select id="view3dSelect"><option value="flat">Flat</option><option value="raised">3D · raised map</option><option value="value">3D · height shows the number</option></select></label>
+              <div id="view3dOptions" class="field-group" hidden>
+                <label class="field range-field"><span>Turn</span><input id="view3dTurnInput" type="range" min="-60" max="60" value="-22"></label>
+                <label class="field range-field"><span>Viewing angle</span><input id="view3dTiltInput" type="range" min="25" max="80" value="45"></label>
+                <label class="field range-field"><span>Height</span><input id="view3dHeightInput" type="range" min="0.2" max="2.5" step="0.1" value="1"></label>
+                <p id="view3dStatus" class="note" role="status"></p>
+              </div>
+              </div></details>
               <details class="more-options">
                 <summary>Select, hide or isolate places</summary>
                 <div class="disclosure-content">
@@ -420,7 +455,9 @@
               <p id="editStatus" class="note" role="status"></p>
             </section>
           </div>
+          <footer id="stepBar" class="step-bar" hidden><button id="stepBackButton" type="button">Back</button><button id="stepNextButton" class="primary-button" type="button">Next</button></footer>
         </aside>
+        <aside id="inspectorPanel" class="inspector-panel" aria-label="Map style and selected place" hidden></aside>
 
         <main class="workspace" aria-label="Map workspace">
           <h2 id="mapTitle" class="visually-hidden">Philippines by province</h2>
@@ -448,10 +485,10 @@
             <div id="mapCanvas" class="map-canvas"><svg id="mapSvg" role="img" aria-labelledby="mapTitle" preserveAspectRatio="xMidYMid meet"></svg></div>
             <section id="startChoices" class="start-choices" aria-labelledby="startTitle" hidden>
               <h3 id="startTitle">What do you want to show?</h3>
-              <button id="startPopulationButton" class="primary-button" type="button">2024 population density</button>
-              <button id="startCityButton" type="button">My city or town, by barangay</button>
-              <button id="startImportButton" type="button">Numbers from my spreadsheet</button>
-              <button id="startCategoriesButton" type="button">Places I color by hand</button>
+              <button id="startPopulationButton" type="button"><span><b>2024 population density</b><small>Official census numbers, ready to style</small></span></button>
+              <button id="startCityButton" type="button"><span><b>My city or town, by barangay</b><small>Pick a place and see every barangay</small></span></button>
+              <button id="startImportButton" type="button"><span><b>Numbers from my spreadsheet</b><small>CSV or Excel. Files stay on your device</small></span></button>
+              <button id="startCategoriesButton" type="button"><span><b>Places I color by hand</b><small>Service areas, routes or groups</small></span></button>
               <button id="closeStartButton" class="text-button" type="button">Just look around</button>
             </section>
             <footer class="map-footer">
@@ -459,6 +496,7 @@
               <span id="sourceStatus">Places: September 2026 · Borders are approximate</span>
               <button id="boundaryDetailsButton" class="text-button" type="button" title="About these boundaries">Details</button>
             </footer>
+            <section id="tableView" class="table-view" aria-label="Data table" hidden></section>
             <div id="mapTooltip" class="tooltip" role="tooltip" hidden></div>
           </section>
         </main>
@@ -473,6 +511,23 @@
       </nav>
     </div>
     <button id="panelBackdrop" class="panel-backdrop" type="button" tabindex="-1" aria-hidden="true" aria-label="Close tools and return to map" hidden></button>
+
+    <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+      <h2 id="settingsTitle">Settings</h2>
+      <p class="note">These change the editor on this device. Your map and its exports stay the same.</p>
+      <div class="settings-body">
+        <label class="field"><span>Layout</span><select id="layoutSelect"><option value="studio">Studio</option><option value="guided">Guided</option><option value="atlas">Atlas</option></select></label>
+        <label class="field"><span>Theme</span><select id="themeSelect" aria-label="Interface theme" title="Interface theme; map and export colors stay as you set them"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        <div class="field"><span>Accent color</span><div class="swatch-choices" data-setting="accent" role="group" aria-label="Accent color"></div></div>
+        <label id="accentColorField" class="field color-field" hidden><span>Your accent color</span><input id="accentColorInput" type="color"></label>
+        <div class="field"><span>Behind the page</span><div class="swatch-choices" data-setting="desk" role="group" aria-label="Behind the page"></div></div>
+        <div class="field"><span>Text and button size</span><div class="segments" data-setting="size" role="group" aria-label="Text and button size"></div></div>
+        <div class="field"><span>Animations</span><div class="segments" data-setting="motion" role="group" aria-label="Animations"></div></div>
+        <div class="field"><span>Card when pointing at a place</span><div class="segments" data-setting="hover" role="group" aria-label="Card when pointing at a place"></div></div>
+        <div class="field"><span>Mouse wheel over the map</span><div class="segments" data-setting="wheel" role="group" aria-label="Mouse wheel over the map"></div></div>
+      </div>
+      <form method="dialog" class="dialog-actions"><button id="resetSettingsButton" type="button">Reset settings</button><button class="primary-button" type="submit">Done</button></form>
+    </dialog>
 
     <dialog id="boundaryDialog" aria-labelledby="boundaryDialogTitle">
       <h2 id="boundaryDialogTitle">About these boundaries</h2>

@@ -37,6 +37,18 @@ const PALETTES = {
     label: "Hibiscus",
     colors: ["#f9edf1", "#efc7d1", "#dc8ea3", "#c65373", "#9f3158", "#742245", "#4e1935"]
   },
+  lagoon: { label: "Lagoon blue", colors: ["#eaf4fb", "#c8e0f2", "#97c5e6", "#5da3d4", "#2f7fbd", "#145c9a", "#083b6b"] },
+  teal: { label: "Reef teal", colors: ["#e8f5f3", "#c0e4df", "#8accc5", "#4fafa9", "#258d8a", "#0c6a6b", "#05484b"] },
+  jeepney: { label: "Jeepney red", colors: ["#fdecea", "#fac9c3", "#f39b92", "#e5685f", "#cc3a38", "#a11c26", "#6d0d1a"] },
+  ube: { label: "Ube", colors: ["#f3effa", "#dcd1f0", "#bda9e1", "#9a7ecd", "#7a56b5", "#5b3795", "#3c1d6b"] },
+  mangrove: { label: "Yellow to green", colors: ["#fdfbd4", "#e4eea4", "#b8d97d", "#7fbf6a", "#459f5d", "#1d7a50", "#0a5140"] },
+  ocean: { label: "Yellow to blue", colors: ["#fbfbd0", "#cdebba", "#86d0bb", "#45b1c2", "#2586b8", "#2258a0", "#1a2f74"] },
+  sunrise: { label: "Yellow to plum", colors: ["#fff3b8", "#fdd17c", "#f9a35f", "#ec6f5f", "#cb4270", "#942a75", "#561d63"] },
+  slate: { label: "Slate gray", colors: ["#f1f3f5", "#d5dae0", "#b1bac4", "#8a96a3", "#667482", "#465360", "#27313b"] },
+  viridis: { label: "Viridis (safe for color-blind readers)", colors: ["#fde725", "#90d743", "#35b779", "#21918c", "#31688e", "#443983", "#440154"] },
+  magma: { label: "Magma (safe for color-blind readers)", colors: ["#fcfdbf", "#feb078", "#f1605d", "#b73779", "#721f81", "#2c115f", "#0b0724"] },
+  purpleGreen: { label: "Purple to green (two sides)", colors: ["#762a83", "#a97bb5", "#d9c3df", "#ebe8e6", "#bfdfba", "#6fb577", "#1b7837"], twoSided: true },
+  brownTeal: { label: "Brown to teal (two sides)", colors: ["#8c510a", "#c8944a", "#ecd2a0", "#ebebe6", "#b0dcd5", "#4fa79d", "#01665e"], twoSided: true },
   okabeIto: {
     label: "Seven distinct colors (no order)",
     colors: ["#f0e442", "#56b4e9", "#009e73", "#0072b2", "#d55e00", "#cc79a7", "#000000"]

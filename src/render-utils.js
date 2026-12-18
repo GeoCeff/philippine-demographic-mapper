@@ -107,7 +107,7 @@ function formatFeatureLabel(feature, value, options = {}) {
   const lines = [];
   const name = String(feature.name || "").trim();
   const customLabel = String(options.customLabel ?? "").trim();
-  if (options.showName !== false && name) lines.push(name);
+  if (options.showName !== false && name) lines.push(...(options.nameLines || [name]));
   if (options.showValue !== false) {
     if (typeof options.valueLabel === "string") lines.push(options.valueLabel);
     else if (Number.isFinite(value)) lines.push(formatNumber(value));
@@ -125,14 +125,14 @@ function createFeatureLabel(feature, value, options = {}) {
     class: "map-label",
     x: point.x,
     y: point.y,
-    "text-anchor": "middle",
+    "text-anchor": options.anchor || "middle",
     "dominant-baseline": "middle",
     "font-family": typeof state === "undefined" || state.mapFont === "system" ? "Inter, Segoe UI, Arial, sans-serif" : mapFontFamily(),
     "font-size": fontSize,
     "font-weight": options.weight || 700,
     fill: options.color || "#17211b",
     stroke: options.halo === "" ? "none" : options.halo || "#ffffff",
-    "stroke-width": fontSize * 0.22,
+    "stroke-width": fontSize * 0.26,
     "stroke-linejoin": "round",
     "paint-order": "stroke fill",
     "pointer-events": "none",
@@ -171,6 +171,11 @@ function statisticHeading() {
   return `${!name || name.toLowerCase() === "value" ? "Statistic" : name}${metric.unit ? ` (${metric.unit})` : ""}`;
 }
 
+// Where a value falls among the map's colors.
+function valueRamp(value) {
+  const colors = renderedScale?.colors || [], own = renderedScale?.colorForValue(value);
+  return colors.length < 2 || colors.length > 12 ? "" : `<div class="value-ramp" aria-hidden="true">${colors.map((color) => `<i${color === own ? ' class="is-own"' : ""} style="background:${escapeAttr(color)}"></i>`).join("")}</div>`;
+}
 function placeDetailsMarkup(feature, value, join) {
   const hasPsgc = /^\d{10}$/.test(feature.code) && feature.matchStatus !== "unmatched";
   const parents = placeParents(feature);
@@ -197,6 +202,7 @@ function placeDetailsMarkup(feature, value, join) {
     ${feature.approximateShape ? '<p class="note">This place is new or changed, and its official shape is not published. The outline is approximate.</p>' : ""}
     ${state.mapMode === "categories" ? `<dl class="place-facts"><div><dt>Category</dt><dd><strong>${escapeHtml(categoryForPlace(feature.code)?.name || "Unassigned")}</strong></dd></div></dl>` : ""}
     <dl class="place-facts place-statistic"><div><dt>${escapeHtml(statistic)}</dt><dd><strong>${hasValue ? formatNumber(value) : "No statistic available"}</strong></dd></div></dl>
+    ${hasValue && state.mapMode !== "categories" ? valueRamp(value) : ""}
     ${Number.isFinite(feature.population) && state.builtInData !== "population" ? `<dl class="place-facts"><div><dt>2024 population</dt><dd>${feature.population.toLocaleString("en-US")}</dd></div></dl>` : ""}
     ${typeof placeProfile === "function" && state.mapMode !== "categories" ? `<dl class="place-facts">${placeProfile(feature, value).map(([label, text]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(text)}</dd></div>`).join("")}</dl>` : ""}
     <p class="place-data-source">${escapeHtml(source)}</p>
@@ -237,6 +243,7 @@ function fadeHoverOutline() {
   setTimeout(() => outline.remove(), 200);
 }
 function showTooltip(event, feature, value, join) {
+  if (typeof uiSettings === "object" && uiSettings.hover === "off" && !workspaceUi.categoryPaint) return;
   const stage = el.mapStage.getBoundingClientRect(), canvas = el.mapSvg.getBoundingClientRect();
   if (el.mapTooltip.hidden || tooltipContent?.feature !== feature || tooltipContent.join !== join || !Object.is(tooltipContent.value, value)) {
     const hint = workspaceUi.categoryPaint ? `Click to assign ${state.categoryGroups.find((group) => group.id === workspaceUi.activeCategoryId)?.name || "the active category"}` : "";

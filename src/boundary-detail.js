@@ -31,7 +31,7 @@ function maybeLoadViewportBoundaryDetail() {
   if (typeof DecompressionStream !== "function" || state.boundarySource !== "generated" || state.level !== "barangay" || !mapViewBox || !mapFittedViewBox) return;
   const [x, y, width, height] = mapViewBox;
   let codes = [];
-  if (["country", "region"].includes(getScope().type) && width < mapFittedViewBox[2] * 0.3) {
+  if (["country", "region", "mix"].includes(getScope().type) && width < mapFittedViewBox[2] * 0.3) {
     const candidates = mapSpatialIndex ? mapSpatialIndex.query({ minX: x, minY: y, maxX: x + width, maxY: y + height }).map(({ feature }) => feature)
       : renderedFeatures.filter((feature) => {
         const bounds = cachedFeatureGeometry(feature).bounds;

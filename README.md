@@ -24,9 +24,11 @@ Make Philippine maps from your own numbers or the built-in 2024 census: shaded m
 | Arrange the output | Drag title, subtitle, source and legend; use keyboard nudges, numeric positions or presets; add small-place callouts and an enlarged inset such as Metro Manila |
 | Keep working | Named maps saved in this browser, JSON project files, reviewed project merging, drag/drop, camera/metric settings, local recovery, unfinished drafts, New and bounded Undo/Redo |
 | Export | PNG/JPEG/SVG, an interactive offline web page, native Print/Save as PDF, custom dimensions/page preview and cancellable area ZIP batches with a source manifest |
-| Use less screen space | Focus map, one mobile tools sheet, mouse/wheel or touch/pinch navigation, light/dark/system themes |
+| Set up the editor | Studio, Guided or Atlas layout, light/dark/system themes, accent colors, text size, animations, focus map, one mobile tools sheet, mouse/wheel or touch/pinch navigation |
+| Add a background | Satellite, terrain, light terrain, topography, gray relief, ocean floor or city lights; nine water styles |
+| Combine areas | Any mix of regions, provinces and cities in one map, with Luzon, Visayas, Mindanao and Greater Manila ready to pick |
 
-The interface follows a restrained monochrome direction inspired by [Bryl Lim](https://bryllim.com/), using self-hosted Geist fonts. Map colors remain independent of the interface theme. Keyboard controls, visible focus and reduced-motion support are included; full assistive-technology and cross-browser verification remains ongoing.
+The interface uses self-hosted Geist fonts. Map colors remain independent of the interface theme. Keyboard controls, visible focus and reduced-motion support are included; full assistive-technology and cross-browser verification remains ongoing.
 
 <details>
 <summary>On a phone</summary>
@@ -106,7 +108,7 @@ Applied work and drafts can be recovered from one IndexedDB copy in this browser
 
 Drop one CSV/XLSX file onto the workspace to begin import review, or a JSON project to use the guarded Open flow. **Merge** reviews a JSON candidate before changing the current map. Choose categories only or compatible statistics plus categories, and explicitly choose which project wins conflicts. Combined groups must fit the 32-category limit. Statistics need compatible column names, metric name, unit, periods, source and comparison settings, with resolved, unique identifiers. Category IDs are remapped safely; the current layout, camera and visibility remain in place. Undo restores the previous project after an applied merge.
 
-CSV/XLSX statistics and project data are processed in the browser; the editor does not upload them to an application service. The XLSX parser is self-hosted and loaded only by its worker. After the first visit, the published app and its region, province and city maps also open without a connection; barangay shapes still need one. Saving JSON or exporting a map writes a download to your device. Avoid sharing files or screenshots containing private data in public issues.
+CSV/XLSX statistics and project data are processed in the browser; the editor does not upload them to an application service. Choosing a background map downloads a picture from EOX (`tiles.maps.eox.at`) or NASA (`gibs.earthdata.nasa.gov`). They can see your internet address and the area you view, but not your numbers; with no background chosen, nothing is requested from them. The XLSX parser is self-hosted and loaded only by its worker. After the first visit, the published app and its region, province and city maps also open without a connection; barangay shapes still need one. Saving JSON or exporting a map writes a download to your device. Avoid sharing files or screenshots containing private data in public issues.
 
 ## Where the map comes from
 

@@ -4,6 +4,16 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### Three layouts, background maps and live controls
+
+- Choose between three editor layouts: Studio, Guided and Atlas. Settings also has accent colors, text size, animations, the hover card and mouse wheel behavior. None of these change the map.
+- Put satellite, terrain, topography, relief, ocean floor or city lights behind the map. The picture is downloaded from EOX or NASA only after you choose one.
+- Combine any regions, provinces or cities into one map, with shortcuts for Luzon, Visayas, Mindanao and Greater Manila.
+- Place names avoid each other, show towns as dots and appear as you zoom in.
+- Pick styles, palettes, water and page sizes from pictures. There are 12 more palettes, your own palette colors and nine water styles.
+- Sliders and color pickers change the map while you drag. The theme change spreads from where you click, and selections, panels and popups move smoothly.
+- The legend starts where it hides the least land.
+
 ### A full page editor
 
 - Add icons, 16 shapes, arrows, percentage rings, picture charts, column charts, scale bars and north arrows.

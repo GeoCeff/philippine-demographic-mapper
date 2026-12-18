@@ -201,8 +201,8 @@ function bindEvents() {
   }
   el.labelSizeInput.addEventListener("input", () => { state.labelSize = clamp(Number(el.labelSizeInput.value), 6, 24); render(); });
   el.showMapLegendInput.addEventListener("change", () => { state.showMapLegend = el.showMapLegendInput.checked; render(); });
-  el.zoomInButton.addEventListener("click", () => zoomMap(0.65));
-  el.zoomOutButton.addEventListener("click", () => zoomMap(1 / 0.65));
+  el.zoomInButton.addEventListener("click", () => glideZoom(0.65));
+  el.zoomOutButton.addEventListener("click", () => glideZoom(1 / 0.65));
   el.retryBoundariesButton.addEventListener("click", async () => {
     const boundaries = loadGeneratedBoundaryFeatures();
     render();
@@ -277,6 +277,7 @@ function bindEvents() {
   ].forEach(([inputId, key]) => {
     el[inputId].addEventListener("input", () => {
       state[key] = el[inputId].value;
+      if (key === "backgroundColor" && typeof keepTextReadable === "function") { state.transparent = false; keepTextReadable(); }
       render();
     });
   });
@@ -716,12 +717,13 @@ function selectedOverlay(feature, record) {
 // Choosing a place on the nationwide barangay map changes one outline and the side panel; its 42,000 shapes stay as they are.
 function renderSelectedPlace() {
   const geography = el.mapSvg.querySelector(".map-geography");
-  if (!mapSpatialIndex || !renderedJoin || !geography || state.labelMode !== "none") { render(); return; }
+  if (!mapSpatialIndex || !renderedJoin || !geography) { render(); return; }
   geography.querySelectorAll(".is-selected").forEach((node) => node.remove());
   renderedFeatures.forEach((feature, record) => { if (feature.code === state.selectedCode) geography.appendChild(selectedOverlay(feature, record)); });
   const features = getVisibleFeatures();
   renderSelection(renderedJoin, features);
   renderWorkspace(renderedJoin, features);
+  if (state.labelMode !== "none") refreshNavigationLabels();
 }
 
 function mapFeatureFromEvent(event) {
@@ -742,33 +744,54 @@ function customLabelForFeature(feature, join) {
 function renderPlaceLabels(features, join, viewBox, target = el.mapSvg) {
   if (state.labelMode === "callout" && typeof renderCalloutLabels === "function") { renderCalloutLabels(features, join, viewBox, target); return; }
   if (state.labelMode === "none") { el.labelStatus.textContent = ""; return; }
-  const fontSize = viewBox[2] * state.labelSize / 900;
-  const candidates = features.filter((feature) => {
-    const b = cachedFeatureGeometry(feature).bounds;
-    return b.maxX >= viewBox[0] && b.minX <= viewBox[0] + viewBox[2] && b.maxY >= viewBox[1] && b.minY <= viewBox[1] + viewBox[3] && (feature.code === state.selectedCode || b.width * b.height > fontSize * fontSize * 3);
-  }).sort((a, b) => (b.code === state.selectedCode) - (a.code === state.selectedCode) ||
-    cachedFeatureGeometry(b).bounds.width * cachedFeatureGeometry(b).bounds.height - cachedFeatureGeometry(a).bounds.width * cachedFeatureGeometry(a).bounds.height);
-  const boxes = [], seen = new Set();
-  let shown = 0;
-  for (const feature of candidates.slice(0, 1000)) {
+  const font = Math.sqrt(viewBox[2] * viewBox[3]) * state.labelSize / 900, glyph = 0.56 * mapFont().wide, [left, top, across, down] = viewBox;
+  const inView = features.filter((feature) => { const b = cachedFeatureGeometry(feature).bounds; return b.maxX >= left && b.minX <= left + across && b.maxY >= top && b.minY <= top + down && (feature.level !== "barangay" || feature.code === state.selectedCode || b.width * b.height > font * font * 2); });
+  // Large and populous places are named first; the others appear while zooming in.
+  const spread = (feature) => { const b = cachedFeatureGeometry(feature).bounds; return b.width * b.height; }, people = (feature) => feature.population || 0;
+  const widest = inView.reduce((most, feature) => Math.max(most, spread(feature)), 1e-9), busiest = inView.reduce((most, feature) => Math.max(most, people(feature)), 1);
+  const weight = new Map(inView.map((feature) => [feature, feature.code === state.selectedCode ? 9 : Math.sqrt(spread(feature) / widest) + Math.sqrt(people(feature) / busiest)]));
+  const boxes = [], seen = new Set(), earlier = shownLabels;
+  shownLabels = new Set();
+  const free = (box) => !boxes.some((other) => box.x < other.x + other.width && box.x + box.width > other.x && box.y < other.y + other.height && box.y + box.height > other.y);
+  for (const feature of [...weight.keys()].sort((a, b) => weight.get(b) - weight.get(a)).slice(0, 2500)) {
     if (seen.has(feature.code)) continue;
     seen.add(feature.code);
     const cache = cachedFeatureGeometry(feature);
     if (!Object.hasOwn(cache, "labelPoint")) cache.labelPoint = labelPointForFeature(feature);
     if (!cache.labelPoint) continue;
-    const options = { point: cache.labelPoint, fontSize, color: state.page.labelColor, halo: state.page.labelHalo, weight: state.page.labelWeight, showName: ["name", "both"].includes(state.labelMode),
-      showValue: ["value", "both"].includes(state.labelMode), customLabel: customLabelForFeature(feature, join),
+    const selected = feature.code === state.selectedCode, fontSize = font * ({ region: 1.25, city: 0.94, barangay: 0.88 }[feature.level] || 1), room = cache.bounds.width;
+    const name = state.page.labelNames || typeof shortPlaceName !== "function" ? feature.name : shortPlaceName(feature.name, feature.regionCode), tight = name.length * fontSize * glyph > room;
+    // A town too small for its name becomes a dot with the name beside it. Long names of wider places take two lines.
+    const dot = feature.level === "city" && tight;
+    const options = { fontSize, color: state.page.labelColor, halo: state.page.labelHalo, weight: state.page.labelWeight, nameLines: dot || !tight ? [name] : splitLabel(name),
+      showName: ["name", "both"].includes(state.labelMode), showValue: ["value", "both"].includes(state.labelMode), customLabel: customLabelForFeature(feature, join),
       valueLabel: state.mapMode === "categories" ? categoryForPlace(feature.code)?.name || "Unassigned" : undefined };
     const value = join.valueByCode.get(feature.code), lines = formatFeatureLabel(feature, value, options);
     if (!lines.length) continue;
-    const width = Math.max(...lines.map((line) => line.length)) * fontSize * 0.58, height = lines.length * fontSize * 1.25;
-    const box = { x: cache.labelPoint.x - width / 2, y: cache.labelPoint.y - height / 2, width, height };
-    if (feature.code !== state.selectedCode && boxes.some((other) => box.x < other.x + other.width && box.x + width > other.x && box.y < other.y + other.height && box.y + height > other.y)) continue;
-    const label = createFeatureLabel(feature, value, options);
-    if (label) { target.appendChild(label); boxes.push(box); shown += 1; }
-    if (shown >= 200) break;
+    const width = Math.max(...lines.map((line) => line.length)) * fontSize * glyph, height = lines.length * fontSize * 1.2, { x, y } = cache.labelPoint, gap = fontSize * 0.5, pad = fontSize * 0.18;
+    const spots = dot ? [[gap, 0, "start"], [-gap, 0, "end"], [0, height / 2 + gap, "middle"], [0, -height / 2 - gap, "middle"]] : [[0, 0, "middle"], [0, height * 0.8, "middle"], [0, -height * 0.8, "middle"]];
+    const placed = spots.map(([dx, dy, anchor]) => ({ point: { x: x + dx, y: y + dy }, anchor, box: { x: x + dx - (anchor === "start" ? 0 : anchor === "end" ? width : width / 2) - pad, y: y + dy - height / 2, width: width + pad * 2, height } }))
+      .find(({ box }) => selected || (box.x >= left && box.x + box.width <= left + across && box.y >= top && box.y + box.height <= top + down && free(box)));
+    const point = { x: x - gap / 2, y: y - gap / 2, width: gap, height: gap };
+    if (!placed || (dot && !selected && !free(point))) continue;
+    const label = createFeatureLabel(feature, value, { ...options, point: placed.point, anchor: placed.anchor }), look = `map-label${earlier.has(feature.code) ? "" : " is-arriving"}`;
+    if (!label) continue;
+    label.setAttribute("class", look);
+    if (dot) {
+      target.appendChild(createSvgElement("circle", { class: look, cx: x, cy: y, r: fontSize * 0.2, fill: options.halo || "#ffffff", stroke: options.color, "stroke-width": fontSize * 0.15, "pointer-events": "none" }));
+      boxes.push(point);
+    }
+    target.appendChild(label); boxes.push(placed.box); shownLabels.add(feature.code);
+    if (shownLabels.size >= 300) break;
   }
-  el.labelStatus.textContent = `${shown} labels shown. Overlaps are hidden; zoom or choose a smaller scope to reveal more.`;
+  el.labelStatus.textContent = `${shownLabels.size} ${shownLabels.size === 1 ? "name" : "names"} shown. More appear as you zoom in.`;
+}
+let shownLabels = new Set();
+
+// "Negros Occidental" in two lines of about the same length.
+function splitLabel(name) {
+  const middle = name.length / 2, cut = [...name.matchAll(/ /g)].map(({ index }) => index).sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))[0];
+  return name.length < 10 || cut === undefined ? [name] : [name.slice(0, cut), name.slice(cut + 1)];
 }
 
 // Circle area, not width, grows with the number. The largest circle keeps one size at every zoom.
@@ -838,7 +861,32 @@ function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
     const metrics = layoutItemMetrics.get(node);
     return Math.max(bottom, Number(node.getAttribute("data-layout-y")) + (metrics?.height || 0) / viewBox[3]);
   }, 0);
-  addLayoutItem("legend", legend, viewBox, target, { width, height }, { x: beside ? 0.04 + pageInset() : 0.96 - pageInset() - width / viewBox[2], y: canvasWidth < 600 ? Math.max(0.14, textBottom + 0.035) : 0.045 + pageInset() });
+  const near = 0.04 + pageInset(), far = 0.96 - pageInset() - width / viewBox[2], below = Math.max(0.14, textBottom + 0.035), low = 0.9 - pageInset() - height / viewBox[3], usual = { x: beside ? near : far, y: canvasWidth < 600 ? below : 0.045 + pageInset() };
+  addLayoutItem("legend", legend, viewBox, target, { width, height }, state.layoutPositions.legend || features.length > 3000 ? usual : clearestSpot([usual, ...[0, 1, 0.25, 0.5, 0.75].flatMap((step) => [near, far].map((x) => ({ x, y: below + Math.max(0, low - below) * step }))), ...[0, 1].map((step) => ({ x: (near + far) / 2, y: below + Math.max(0, low - below) * step }))], [width / viewBox[2], height / viewBox[3]], features, viewBox === mapViewBox ? mapFittedViewBox : viewBox));
+}
+
+// A name half hidden by the legend is worse than none; it returns when the legend moves away.
+function clearCoveredLabels() {
+  const legend = el.mapSvg.querySelector('[data-layout-item="legend"]'), metrics = legend && layoutItemMetrics.get(legend);
+  if (!metrics || typeof legend.getBBox !== "function") return;
+  const [x, y, width, height] = mapViewBox, left = x + Number(legend.getAttribute("data-layout-x")) * width, top = y + Number(legend.getAttribute("data-layout-y")) * height;
+  const right = left + metrics.width / metrics.viewBox[2] * width, bottom = top + metrics.height / metrics.viewBox[3] * height;
+  for (const label of el.mapSvg.querySelectorAll(".map-geography > text.map-label")) {
+    const box = label.getBBox(), covered = box.x < right && box.x + box.width > left && box.y < bottom && box.y + box.height > top, dot = label.previousElementSibling;
+    for (const node of dot?.tagName === "circle" && dot.classList.contains("map-label") ? [label, dot] : [label]) if (covered) node.setAttribute("display", "none"); else node.removeAttribute("display");
+  }
+}
+
+// The first spot along the edges without land under it, or the one that hides the least.
+// ponytail: looks at 100 points per spot, so a tiny island can slip between them; use more points if that matters. It follows the fitted map, so it stays put while zooming.
+function clearestSpot(spots, [width, height], features, view) {
+  if (!view) return spots[0];
+  const hidden = spots.map((spot) => {
+    const left = view[0] + spot.x * view[2], top = view[1] + spot.y * view[3], right = left + width * view[2], bottom = top + height * view[3];
+    const rings = features.filter((feature) => { const { bounds } = cachedFeatureGeometry(feature); return bounds.maxX > left && bounds.minX < right && bounds.maxY > top && bounds.minY < bottom; }).flatMap((feature) => feature.polygons);
+    return rings.length ? Array.from({ length: 100 }, (_, index) => ({ x: left + (index % 10 + 0.5) / 10 * (right - left), y: top + (Math.floor(index / 10) + 0.5) / 10 * (bottom - top) })).filter((point) => rings.some((ring) => selectionPolygonContains(point, ring))).length : 0;
+  });
+  return spots[hidden.indexOf(Math.min(...hidden))];
 }
 
 // One strip of color with the values where each group ends written below it.
@@ -1029,6 +1077,7 @@ function renderNavigationLayout(focusedItem = document.activeElement?.closest?.(
   if (art) layout.appendChild(art.over);
   el.mapSvg.classList.toggle("is-arranging", layoutEditor.enabled);
   if (layoutEditor.enabled && focusedItem) el.mapSvg.querySelector(`[data-layout-item="${focusedItem}"]`)?.focus?.();
+  clearCoveredLabels();
 }
 
 // Repainting thousands of shapes per frame is the slow part of a gesture. While one is active, large maps
@@ -1087,6 +1136,8 @@ function refreshNavigationLabels() {
   renderPlaceLabels(renderedFeatures, renderedJoin, mapViewBox, geography);
   if (typeof renderPoints === "function") renderPoints(mapViewBox, geography);
   if (state.designItems.some((item) => item.type === "scale")) renderNavigationLayout();
+  clearCoveredLabels();
+  if (typeof requestBasemap === "function") requestBasemap();
   maybeLoadViewportBoundaryDetail();
 }
 
@@ -1290,6 +1341,7 @@ function bindMapNavigation() {
   el.mapSvg.addEventListener("pointerleave", (event) => { hideTooltip(); if (!moved) finishDrag(event); });
   el.mapSvg.addEventListener("wheel", (event) => {
     if (!mapViewBox || !event.deltaY) return;
+    if (typeof uiSettings === "object" && uiSettings.wheel === "ctrl" && !event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
     if (drag || pinch) return;
     const point = mapPointFromClient(event.clientX, event.clientY);
@@ -1315,7 +1367,7 @@ function renderLayoutText(viewBox, target = el.mapSvg) {
   const inset = pageInset();
   let nextY = 0.025 + inset;
   const metric = activeMetricDetails();
-  const source = [state.sourceNote, [metric.period, metric.source].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+  const source = [state.sourceNote, [metric.period, metric.source].filter(Boolean).join(" · "), typeof basemapCredit === "function" && el.mapSvg.contains(target) ? basemapCredit() : ""].filter(Boolean).join("\n");
   for (const [id, content, baseSize, weight, color, look] of [
     ["title", page.titleCaps ? state.layoutTitle.toUpperCase() : state.layoutTitle, 20 * page.titleSize, page.titleWeight, page.titleColor, { font: page.titleFont, align: page.titleAlign, spacing: page.titleSpacing, italic: page.titleItalic }],
     ["subtitle", state.layoutSubtitle, 12 * page.subtitleSize, 400, page.subtitleColor, { align: page.titleAlign }], ["source", source, 9 * page.sourceSize, 400, "", {}]]) {

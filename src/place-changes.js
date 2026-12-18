@@ -53,7 +53,7 @@ function upgradeProjectPlaces(settings, drafts = []) {
   next.hiddenCodes = [...new Set(next.hiddenCodes.map(translate))];
   if (next.isolatedCodes) next.isolatedCodes = [...new Set(next.isolatedCodes.map(translate))];
   if (next.insetCode) next.insetCode = translate(next.insetCode);
-  next.scopeId = next.scopeId.replace(/\d{10}$/, translate);
+  next.scopeId = next.scopeId.replace(/\d{10}/g, (code) => translate(code));
   for (const row of next.importedRows) if (row[next.keyColumn]) row[next.keyColumn] = translate(row[next.keyColumn].trim());
   const regions = new Set([...next.importedRows.map((row) => row[next.keyColumn]), ...Object.keys(next.placeOverrides), ...Object.keys(next.placeCategories)]);
   for (const [code, reason] of Object.entries(PLACE_CHANGES.resized)) if (regions.has(code)) review.add(`${reason}. Check that its value describes the new area.`);

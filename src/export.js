@@ -45,7 +45,7 @@ async function exportRaster(type) {
   const name = slugify(state.projectName || "demographic-map"), extension = type === "image/jpeg" ? "jpg" : "png";
   try {
     exportStatus(`Preparing ${extension.toUpperCase()}…`);
-    if (mapFontsMissing()) await ensureMapFonts();
+    if (typeof basemapReady === "function") await basemapReady(); if (mapFontsMissing()) await ensureMapFonts();
     const blob = await rasterMapBlob(serializeMapSvg(), { type });
     downloadBlob(blob, `${name}.${extension}`);
     exportStatus(`${extension.toUpperCase()} download requested.`);
@@ -97,7 +97,7 @@ function namespaceSvgReferences(svg, prefix) {
 }
 
 async function exportSvg() {
-  try { if (mapFontsMissing()) await ensureMapFonts(); downloadBlob(
+  try { if (typeof basemapReady === "function") await basemapReady(); if (mapFontsMissing()) await ensureMapFonts(); downloadBlob(
     new Blob([serializeMapSvg()], { type: "image/svg+xml;charset=utf-8" }),
     `${slugify(state.projectName || "demographic-map")}.svg`
   ); exportStatus("SVG download requested."); }
@@ -293,7 +293,7 @@ function readProjectPayload(payload, drafts = []) {
 
 function validateProjectState(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  if (typeof value.scopeId !== "string" || !/^(?:PH|(?:REG|PROV|CITY)-(?:\d{2,10}|NAMRIA_[A-Za-z0-9_]+))$/.test(value.scopeId) || !LEVELS.some((level) => level.id === value.level)) return null;
+  if (typeof value.scopeId !== "string" || !/^(?:PH|MIX-\d{10}(?:\.\d{10}){1,199}|(?:REG|PROV|CITY)-(?:\d{2,10}|NAMRIA_[A-Za-z0-9_]+))$/.test(value.scopeId) || !LEVELS.some((level) => level.id === value.level)) return null;
   const loaded = JSON.parse(JSON.stringify(PROJECT_STATE_DEFAULTS));
   loaded.mapMode = value.mapMode === "categories" ? "categories" : "statistics";
   if (Array.isArray(value.categoryGroups)) {

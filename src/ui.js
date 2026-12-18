@@ -201,6 +201,8 @@ function bindWorkspaceEvents() {
   if (typeof bindPresentationControls === "function") bindPresentationControls();
   if (typeof bindLookControls === "function") bindLookControls();
   if (typeof bindPointControls === "function") bindPointControls();
+  if (typeof bindLayouts === "function") bindLayouts();
+  if (typeof bindSettings === "function") { bindAreaMixer(); bindBasemap(); bindSettings(); bindMotion(); }
   updateWorkspacePanel();
 }
 
@@ -220,7 +222,7 @@ function bindThemePreference() {
   el.themeSelect.addEventListener("change", () => {
     if (!choices.includes(el.themeSelect.value)) return;
     preference = el.themeSelect.value;
-    apply();
+    if (typeof spreadTheme === "function") spreadTheme(apply); else apply();
     try { window.localStorage.setItem(storageKey, preference); } catch {}
   });
   system.addEventListener("change", () => { if (preference === "system") apply(); });
@@ -371,9 +373,15 @@ function syncLayoutControls(forcePosition = false) {
 function setActivePanel(name, { open = true, focus = false } = {}) {
   if (!["places", "data", "appearance", "design", "export"].includes(name)) return;
   if (!workspaceUi.isOpen) workspaceUi.returnFocus = document.activeElement;
+  if (name === "appearance" && typeof inspectorActive === "function" && inspectorActive()) {
+    // Studio always shows the style beside the map, so asking for it only puts the place card away.
+    workspaceUi.editorOpen = false; updateWorkspacePanel();
+    if (focus) document.querySelector("#panel-appearance select, #panel-appearance button")?.focus();
+    return;
+  }
   if (name !== workspaceUi.activePanel && el.pagePreviewInput) {
     // Exports copy the visible frame, so the export panel shows the map at the page's own shape.
-    workspaceUi.pagePreview = el.pagePreviewInput.checked = name === "export" || name === "design";
+    workspaceUi.pagePreview = el.pagePreviewInput.checked = typeof layoutShowsPage === "function" ? layoutShowsPage(name) : name === "export" || name === "design";
     updatePagePreview();
   }
   workspaceUi.activePanel = name;
@@ -422,13 +430,15 @@ function updateWorkspacePanel() {
   }
   el.panelBackdrop.hidden = !modal;
   el.placeEditor.hidden = !workspaceUi.editorOpen;
-  el.panelHeading.textContent = workspaceUi.editorOpen ? "Edit place" : ({ places: "Places", data: "Data", appearance: "Style", design: "Design", export: "Export" })[workspaceUi.activePanel];
+  el.panelHeading.textContent = workspaceUi.editorOpen && !(typeof inspectorActive === "function" && inspectorActive()) ? "Edit place" : ({ places: "Places", data: "Data", appearance: "Style", design: "Design", export: "Export" })[workspaceUi.activePanel];
   document.querySelectorAll("[data-panel]").forEach((tab) => {
-    const active = !workspaceUi.editorOpen && tab.dataset.panel === workspaceUi.activePanel;
+    const beside = typeof inspectorActive === "function" && inspectorActive();
+    const active = (beside || !workspaceUi.editorOpen) && tab.dataset.panel === workspaceUi.activePanel;
     tab.setAttribute("aria-selected", String(active));
     tab.tabIndex = tab.dataset.panel === workspaceUi.activePanel ? 0 : -1;
-    document.getElementById(`panel-${tab.dataset.panel}`).hidden = !active;
+    document.getElementById(`panel-${tab.dataset.panel}`).hidden = beside && tab.dataset.panel === "appearance" ? workspaceUi.editorOpen : !active;
   });
+  if (typeof syncLayoutPanels === "function") syncLayoutPanels();
   document.querySelectorAll("[data-open-panel]").forEach((button) => {
     button.setAttribute("aria-expanded", String(modal && button.dataset.openPanel === workspaceUi.activePanel));
   });
@@ -482,7 +492,7 @@ function filterAreaOptions() {
   if (index.lastScope === scope && index.lastQuery === query) return;
   const parent = index.parents.get(scope.id);
   const options = index.entries.filter(({ scope: item, query: text }) => item.id === "PH" || item.id === scope.id || item.id === parent ||
-    (query ? text.includes(query) : index.parents.get(item.id) === scope.id)).map(({ scope: item }) => item);
+    (query ? text.includes(query) : scope.parts ? scope.parts.includes(item) : index.parents.get(item.id) === scope.id)).map(({ scope: item }) => item);
   // ponytail: cap search suggestions at 80; place search and parent navigation reach the remaining areas.
   const matches = options.filter((item) => item.id !== "PH" && item.id !== scope.id && item.id !== parent).slice(0, 80);
   const shown = options.filter((item) => item.id === "PH" || item.id === scope.id || item.id === parent).concat(matches);
@@ -491,7 +501,11 @@ function filterAreaOptions() {
     : options.length > shown.length ? "Showing the first 80 matching areas. Narrow the search to find more."
       : "Area limits which places appear. Map level chooses the boundaries shown.";
   el.scopeSelect.innerHTML = shown.map((item) => `<option value="${escapeAttr(item.id)}">${escapeHtml(item.type === "country" ? item.name : `${levelLabel(item.type)} · ${item.name}`)}</option>`).join("");
-  el.scopeSelect.value = state.scopeId;
+  if (typeof groupId === "function" && state.boundarySource === "generated") {
+    const extra = [...Object.keys(AREA_GROUPS).map((name) => [groupId(AREA_GROUPS[name]), name]), ...(scope.parts && !groupName(scope.id) ? [[scope.id, scope.name]] : [])];
+    el.scopeSelect.querySelector("option")?.insertAdjacentHTML("afterend", extra.map(([id, name]) => `<option value="${escapeAttr(id)}">${escapeHtml(name)}</option>`).join(""));
+  }
+  el.scopeSelect.value = scope.id;
   index.lastScope = scope;
   index.lastQuery = query;
 }
@@ -541,6 +555,7 @@ function renderWorkspace(join, features) {
   if (typeof syncPresentationControls === "function") syncPresentationControls(features, join);
   if (typeof syncLookControls === "function") syncLookControls(features);
   if (typeof syncPointControls === "function") syncPointControls();
+  if (typeof syncLayouts === "function") syncLayouts(join, features);
 }
 
 function updateBoundaryDetailStatus() {

@@ -301,8 +301,36 @@ function pageArt([x, y, width, height]) {
   return { under, over };
 }
 
+// The look of the water next to the land. "size" is the shorter side of the map, "box" the area to cover, and "name" keeps ids apart when several maps share a page.
+function coastArt(page, d, size, box, target, name = "coast") {
+  const line = size * 0.003 * page.coastWidth, round = { fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round", "pointer-events": "none" }, stroke = { ...round, stroke: page.coastColor };
+  const add = (attributes, parent = target, tag = "path") => { const node = createSvgElement(tag, attributes); parent.appendChild(node); return node; }, shore = (attributes, parent) => add({ d, ...attributes }, parent);
+  const defs = () => add({}, target, "defs"), area = { x: box[0], y: box[1], width: box[2], height: box[3] };
+  const blur = (id, amount, parent) => add({ stdDeviation: amount }, add({ id, filterUnits: "userSpaceOnUse", ...area }, parent, "filter"), "feGaussianBlur");
+  switch (page.coast) {
+    case "outline": shore({ class: "land-art", ...stroke, "stroke-width": line }); break;
+    case "glow": blur(`${name}-glow`, line * 1.2, defs()); shore({ class: "land-art", ...stroke, "stroke-width": line * 3, filter: `url(#${name}-glow)` }); break;
+    case "ripples": for (const [times, opacity] of [[4.5, 0.22], [2.8, 0.3], [1.2, 0.5]]) shore({ class: "land-art", ...stroke, "stroke-width": line * times, "stroke-opacity": opacity }); break;
+    // Shallow water: each step towards the shore is a little lighter, as on a depth chart.
+    case "shallows": for (const [times, opacity] of [[11, 0.28], [7, 0.36], [3.4, 0.55]]) shore({ class: "land-art", ...stroke, "stroke-width": line * times, "stroke-opacity": opacity }); break;
+    // A mask cuts the lines, so they also work on blended and patterned backgrounds.
+    case "contours": case "engraved": {
+      const holder = defs(), mask = add({ id: `${name}-mask`, maskUnits: "userSpaceOnUse", ...area }, holder, "mask");
+      if (page.coast === "contours") for (const [times, shade] of [[12.4, "#5a5a5a"], [7.8, "#8c8c8c"], [4.2, "#c8c8c8"], [1.6, "#ffffff"]]) {
+        shore({ ...round, stroke: shade, "stroke-width": line * times + line * 0.5 }, mask); shore({ ...round, stroke: "#000000", "stroke-width": Math.max(0, line * times - line * 0.1) }, mask);
+      } else {
+        const step = line * 1.15, pattern = add({ id: `${name}-lines`, patternUnits: "userSpaceOnUse", x: 0, y: 0, width: step * 4, height: step }, holder, "pattern");
+        add({ x: 0, y: step * 0.3, width: step * 4, height: step * 0.32, fill: page.coastColor }, pattern, "rect");
+        blur(`${name}-fade`, line * 1.3, holder); shore({ ...round, stroke: "#ffffff", "stroke-width": line * 9, filter: `url(#${name}-fade)` }, mask);
+      }
+      add({ class: "land-art", "pointer-events": "none", ...area, fill: page.coast === "contours" ? page.coastColor : `url(#${name}-lines)`, mask: `url(#${name}-mask)` }, target, "rect");
+    }
+  }
+}
+
 // Drawn under the land in map units, so it stays put while the map is moved and zoomed.
 function renderLandArt(features, box, target) {
+  if (typeof drawBasemap === "function") drawBasemap(target);
   const { page } = state, size = Math.min(box[2], box[3]);
   if (page.graticule && !mapScene && state.boundarySource === "generated") {
     const step = [5, 2, 1, 0.5, 0.2, 0.1, 0.05].find((degrees) => box[2] / 80 / degrees >= 4) || 0.02, west = 120 + Math.ceil((box[0] - box[2] - projectBoundaryCoordinate([120, 12]).x) / 80 / step) * step, south = latitudeAt(box[1] + box[3] * 2), north = latitudeAt(box[1] - box[3]), [left, right] = [box[0] - box[2], box[0] + box[2] * 2], at = (lon, lat) => projectBoundaryCoordinate([lon, lat]);
@@ -315,12 +343,7 @@ function renderLandArt(features, box, target) {
   if (mapScene || features.length > 3000 || (!state.landShadow && page.coast === "none")) return;
   const d = features.map((feature) => mapGeometryPath(feature, true)).join(" "), blur = (id, amount) => { const defs = createSvgElement("defs", {}), filter = createSvgElement("filter", { id, filterUnits: "userSpaceOnUse", x: box[0] - box[2], y: box[1] - box[3], width: box[2] * 3, height: box[3] * 3 }); filter.appendChild(createSvgElement("feGaussianBlur", { stdDeviation: amount })); defs.appendChild(filter); target.appendChild(defs); return `url(#${id})`; };
   const add = (attributes) => target.appendChild(createSvgElement("path", { class: "land-art", d, "pointer-events": "none", ...attributes }));
-  if (page.coast !== "none") {
-    const line = size * 0.003 * page.coastWidth, stroke = { fill: "none", stroke: page.coastColor, "stroke-linejoin": "round" };
-    if (page.coast === "outline") add({ ...stroke, "stroke-width": line });
-    if (page.coast === "glow") add({ ...stroke, "stroke-width": line * 3, filter: blur("coast-glow", line * 1.2) });
-    if (page.coast === "ripples") for (const [times, opacity] of [[4.5, 0.22], [2.8, 0.3], [1.2, 0.5]]) add({ ...stroke, "stroke-width": line * times, "stroke-opacity": opacity });
-  }
+  if (page.coast !== "none") coastArt(page, d, size, [box[0] - box[2], box[1] - box[3], box[2] * 3, box[3] * 3], target);
   if (state.landShadow) {
     const angle = page.shadowAngle * Math.PI / 180, far = size * page.shadowDistance / 100;
     add({ class: "land-art map-land-shadow", fill: page.shadowColor || mixHex(state.backgroundColor, "#101418", 0.45), transform: `translate(${Math.cos(angle) * far} ${Math.sin(angle) * far})`, ...(page.shadowBlur ? { filter: blur("land-shadow-blur", size * page.shadowBlur / 100) } : {}) });

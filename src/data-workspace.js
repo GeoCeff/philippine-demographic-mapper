@@ -307,8 +307,8 @@ function renderLinkedDataTable(join = buildJoin()) {
     const hasValue = categories ? Boolean(state.placeCategories[feature.code]) : join.valueByCode.has(feature.code);
     return (!query || normalizePlaceName(`${feature.name} ${feature.code} ${featurePath(feature)}`).includes(query)) && (dataWorkspace.tableFilter === "all" || dataWorkspace.tableFilter === "selected" && feature.code === state.selectedCode || dataWorkspace.tableFilter === "missing" && !hasValue || dataWorkspace.tableFilter === "mapped" && hasValue);
   });
-  const pages = Math.max(1, Math.ceil(rows.length / 20)); dataWorkspace.tablePage = clamp(dataWorkspace.tablePage, 0, pages - 1);
-  const page = rows.slice(dataWorkspace.tablePage * 20, dataWorkspace.tablePage * 20 + 20);
+  const size = document.getElementById("tableView")?.hidden === false ? 50 : 20, pages = Math.max(1, Math.ceil(rows.length / size)); dataWorkspace.tablePage = clamp(dataWorkspace.tablePage, 0, pages - 1);
+  const page = rows.slice(dataWorkspace.tablePage * size, (dataWorkspace.tablePage + 1) * size);
   document.getElementById("dataTableCount").textContent = `${rows.length.toLocaleString()} matching places · page ${dataWorkspace.tablePage + 1} of ${pages}. Edits apply on leaving a cell; selecting a place links to the map.`;
   const cell = (feature) => {
     const row = join.importedRowByCode.get(feature.code), value = join.valueByCode.get(feature.code);

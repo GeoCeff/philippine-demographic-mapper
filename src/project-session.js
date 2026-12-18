@@ -68,6 +68,7 @@ async function flushProjectSession() {
   if ((!changed && !projectSession.dirty) || durableSignature === projectSession.durableSignature) { projectSession.pending = false; updateProjectSessionStatus(); return; }
   const revision = ++projectSession.revision;
   projectSession.pending = true;
+  updateProjectSessionStatus();
   try {
     const recovery = { payload, drafts: [...workspaceUi.drafts], updatedAt: new Date().toISOString() };
     projectSession.write = projectSession.write.catch(() => {}).then(() => recoveryStore("put", recovery));
@@ -243,6 +244,7 @@ function setMapFocus(enabled) {
 
 function updatePagePreview() {
   if (!el.mapCanvas) return;
+  if (typeof glidePage === "function") glidePage();
   el.mapCanvas.dataset.pagePreview = String(workspaceUi.pagePreview);
   if (!workspaceUi.pagePreview) { el.mapSvg.style.width = "100%"; el.mapSvg.style.height = "100%"; return; }
   const rect = el.mapCanvas.getBoundingClientRect(), ratio = state.exportWidth / state.exportHeight;

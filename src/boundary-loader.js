@@ -118,8 +118,8 @@ function maybeLoadGeneratedBarangaysForScope() {
   }
   if (loadingBarangayScopes.has(key)) { state.generatedBarangayMessage = `Loading ${scope.name} barangays…`; return; }
   if (failedBarangayScopes.has(key)) { state.generatedBarangayMessage = `Barangay geometry unavailable for ${scope.name}. Retry boundary loading to try again.`; return; }
-  const path = generatedBarangayPaths?.get(key);
-  if (!path) {
+  const parts = scope.parts || [scope], paths = [...new Set(parts.map((part) => generatedBarangayPaths?.get(barangayScopeKey(part))))];
+  if (paths.some((path) => !path)) {
     failedBarangayScopes.add(key);
     state.generatedBarangayMessage = `No indexed barangay geometry for ${scope.name}. Retry, or choose a wider area.`;
     return;
@@ -129,8 +129,18 @@ function maybeLoadGeneratedBarangaysForScope() {
   const controller = new AbortController(), { signal } = controller;
   barangayScopeControllers.set(key, controller);
   state.generatedBarangayMessage = `Loading ${scope.name} barangays…`;
-  const overview = async () => { const response = await fetch(`data/generated/${path}`, { signal }); if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); };
-  const detail = generatedBarangayDetails.get(key);
+  const overview = async () => {
+    const features = [];
+    for (const path of paths) {
+      const response = await fetch(`data/generated/${path}`, { signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      features.push(...geoJsonToAdminFeatures(await response.json()));
+    }
+    return features;
+  };
+  // Cities put together get the detailed borders of each; larger mixes sharpen while zooming in, as regions do.
+  const details = parts.map((part) => generatedBarangayDetails.get(barangayScopeKey(part)));
+  const detail = !scope.parts ? details[0] : parts.every((part) => part.type === "city") && details.every(Boolean) ? { paths: details.flatMap((item) => item.paths || [item]), features: details.reduce((sum, item) => sum + item.features, 0) } : null;
   generatedBarangayDetailStatus.set(key, detail ? "loading" : "overview");
   (detail ? loadBoundaryDetail(detail, scope, { signal, onProgress(completed, total) {
     if (version !== boundaryLoadVersion || signal.aborted || generatedBarangayDetailStatus.get(key) !== "loading") return;
@@ -138,16 +148,16 @@ function maybeLoadGeneratedBarangaysForScope() {
     if (typeof updateBoundaryDetailStatus === "function") updateBoundaryDetailStatus();
   } }).then((collection) => {
     if (version === boundaryLoadVersion && !signal.aborted) generatedBarangayDetailStatus.set(key, "original");
-    return collection;
+    return geoJsonToAdminFeatures(collection);
   }).catch((error) => {
     if (signal.aborted || version !== boundaryLoadVersion) throw error;
     generatedBarangayDetailStatus.set(key, "fallback");
     return overview();
   }) : overview())
-    .then((collection) => {
+    .then((loaded) => {
       if (version !== boundaryLoadVersion || signal.aborted) return;
       // Provinces and cities share their region's overview file.
-      const features = geoJsonToAdminFeatures(collection).filter((feature) => featureInScope(feature, scope));
+      const features = loaded.filter((feature) => featureInScope(feature, scope));
       generatedBarangayFeaturesByScope.set(key, features);
       // ponytail: retain three chunks; switch to tiles if larger boundary sources outgrow SVG.
       while (generatedBarangayFeaturesByScope.size > 3) {

@@ -6,7 +6,7 @@ Security fixes target the latest commit on `master`. Historical tags are not a s
 
 ## Local Data and Hosting
 
-The app is a static, local-first editor. Imported CSV/project contents are processed in the browser; the app has no account or import-upload service. Public boundary downloads and static hosting still make network requests.
+The app is a static, local-first editor. Imported CSV/project contents are processed in the browser; the app has no account or import-upload service. Public boundary downloads and static hosting still make network requests. Choosing a background map also requests a picture of the viewed area from EOX or NASA.
 
 Local recovery uses IndexedDB in the current browser and origin, including imported rows, annotations and unfinished place drafts. **My maps** stores the maps you choose to keep in the same place until you delete them. There is one recovery slot per origin; use one active project tab to avoid replacing another tab's recovery copy. **Clear local recovery** removes that copy; it does not remove My maps, downloaded project files, images or CSVs. Treat shared browser profiles and exported files accordingly.
 

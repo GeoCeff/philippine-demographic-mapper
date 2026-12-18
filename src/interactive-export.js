@@ -130,6 +130,7 @@ async function exportInteractive() {
     if (!renderedFeatures.length) throw new Error("There is no map to export yet.");
     if (renderedFeatures.length > INTERACTIVE_LIMIT) throw new Error(`Interactive pages hold up to ${INTERACTIVE_LIMIT.toLocaleString()} places. Choose one area or a wider map level.`);
     exportStatus("Preparing web page…");
+    if (typeof basemapReady === "function") await basemapReady();
     await ensureMapFonts();
     const blob = new Blob([interactiveMapHtml(serializeMapSvg())], { type: "text/html;charset=utf-8" });
     downloadBlob(blob, `${slugify(state.projectName || "demographic-map")}.html`);

@@ -431,7 +431,7 @@ function bindDesignControls() {
       event.target.value = "";
     });
   }
-  el.designBackgroundInput.addEventListener("input", () => { state.backgroundColor = el.designBackgroundInput.value; state.transparent = false; render(); });
+  el.designBackgroundInput.addEventListener("input", () => { state.backgroundColor = el.designBackgroundInput.value; state.transparent = false; if (typeof keepTextReadable === "function") keepTextReadable(); render(); });
   el.designPageSizeSelect.innerHTML = `${Object.entries(PAGE_SIZES).map(([id, [width, height, name]]) => `<option value="${id}">${name} · ${width} × ${height}</option>`).join("")}<option value="custom">Custom (set in Export)</option>`;
   document.getElementById("exportSizeSelect").innerHTML = el.designPageSizeSelect.innerHTML.replace("Custom (set in Export)", "Custom size");
   el.designPageSizeSelect.addEventListener("change", () => { const size = PAGE_SIZES[el.designPageSizeSelect.value]; if (!size) return; [state.exportWidth, state.exportHeight] = size; updatePagePreview(); render(); });

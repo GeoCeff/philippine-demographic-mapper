@@ -26,7 +26,7 @@
     "places:build": "node tools/build-places.mjs",
     "statistics:build": "node tools/build-statistics.mjs",
     "places:check": "node tools/check-places.mjs",
-    "test": "npm run check && node tools/validate-samples.mjs && node tools/test-map-labels.mjs && node tools/test-real-map.mjs && node tools/test-workspace-ui.mjs && node tools/test-project-session.mjs && node tools/test-map-navigation.mjs && node tools/test-map-performance.mjs && node tools/test-boundary-detail.mjs && node tools/test-natural-breaks.mjs && node tools/test-map-editing.mjs && node tools/test-map-presentation.mjs && node tools/test-data-workspace.mjs && node tools/test-project-workspace.mjs && node --test tools/places.test.mjs tools/design.test.mjs tools/data-output.test.mjs tools/server.test.mjs"
+    "test": "npm run check && node tools/validate-samples.mjs && node tools/test-map-labels.mjs && node tools/test-real-map.mjs && node tools/test-workspace-ui.mjs && node tools/test-project-session.mjs && node tools/test-map-navigation.mjs && node tools/test-map-performance.mjs && node tools/test-boundary-detail.mjs && node tools/test-natural-breaks.mjs && node tools/test-map-editing.mjs && node tools/test-map-presentation.mjs && node tools/test-data-workspace.mjs && node tools/test-project-workspace.mjs && node --test tools/places.test.mjs tools/design.test.mjs tools/areas.test.mjs tools/data-output.test.mjs tools/server.test.mjs"
   },
   "devDependencies": {
     "mapshaper": "0.8.23"
