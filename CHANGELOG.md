@@ -4,6 +4,17 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### A full page editor
+
+- Add icons, 16 shapes, arrows, percentage rings, picture charts, column charts, scale bars and north arrows.
+- Style every item: gradient, outline, shadow, opacity, rounded corners, picture crop, and weight, spacing, alignment and wrapping for text.
+- Select several items to move, line up, space evenly, group, lock, hide or restyle them together. Copy, paste, duplicate, delete and undo work from the keyboard.
+- Items can sit behind the map or run past the edge of the page.
+- Style the page with gradients, patterns, a background picture and frames, and the sea with coast outlines, glows, ripples and map grid lines.
+- Give the title, place labels and legend their own look, including a horizontal legend bar.
+- Choose from 10 layouts, 14 styles, 12 color themes, 9 page sizes and 12 fonts, or save your own designs to use on other maps.
+- Maps saved earlier open looking the same.
+
 ### Interactive pages, points, comparisons and finer design tools
 
 - Export an interactive web page: one offline HTML file with hover details, zoom, keyboard support and a data table, for up to 3,000 places.

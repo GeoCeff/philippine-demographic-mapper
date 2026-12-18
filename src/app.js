@@ -587,6 +587,7 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
     });
     el.mapSvg.appendChild(rect);
   }
+  el.mapSvg.appendChild(createSvgElement("g", { class: "map-backdrop" }));
 
   if (!visibleFeatures.length) {
     const text = createSvgElement("text", {
@@ -610,10 +611,8 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
   const geography = createSvgElement("g", { class: "map-geography", "clip-path": "url(#map-viewport-clip)" });
   el.mapSvg.appendChild(geography);
 
-  if (state.landShadow && state.view3d === "flat" && visibleFeatures.length <= 3000) {
-    const offset = Math.min(contentViewBox[2], contentViewBox[3]) * 0.011;
-    geography.appendChild(createSvgElement("path", { class: "map-land-shadow", d: visibleFeatures.map((feature) => mapGeometryPath(feature, true)).join(" "), fill: mixHex(state.backgroundColor, "#101418", 0.45), transform: `translate(${offset * 0.7} ${offset})`, "pointer-events": "none" }));
-  }
+  if (!mapSpatialIndex && typeof renderLandArt === "function") renderLandArt(visibleFeatures, contentViewBox, geography);
+  const dashed = typeof dashedBorders === "function" && dashedBorders();
   if (state.boundarySource !== "generated") {
     geography.appendChild(createSvgElement("path", { d: visibleFeatures.map(pathFromFeature).join(" "),
       fill: "rgba(32, 35, 31, 0.08)", "fill-rule": "evenodd", transform: "translate(7 9)" }));
@@ -645,7 +644,8 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
       d: part ? part.rings.map(pathFromPolygon).join(" ") : mapGeometryPath(feature),
       fill,
       "fill-rule": "evenodd",
-      stroke: selected ? state.highlightColor : state.borderColor,
+      ...landOpacity(),
+      stroke: selected ? state.highlightColor : dashed ? "none" : state.borderColor,
       "stroke-width": selected ? renderedBorderWidth + 1.4 : renderedBorderWidth,
       "stroke-linejoin": "round",
       "vector-effect": "non-scaling-stroke"
@@ -655,6 +655,7 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
     fragment.appendChild(group);
   });
   geography.appendChild(fragment);
+  if (dashed) renderDashedBorders(visibleFeatures, renderedBorderWidth, geography);
   if (!mapSpatialIndex && typeof appendMapEditingSelection === "function") appendMapEditingSelection(geography, visibleFeatures);
   renderBubbles(visibleFeatures, join, viewBox, geography);
   renderPlaceLabels(visibleFeatures, join, viewBox, geography);
@@ -664,6 +665,8 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
   renderNavigationLayout(focusedLayoutItem);
   if (restoredCamera) Promise.resolve().then(maybeLoadViewportBoundaryDetail);
 }
+
+function landOpacity() { return state.page.landOpacity < 1 ? { "fill-opacity": state.page.landOpacity } : {}; }
 
 function cachedFeatureGeometry(feature) {
   if (!featureRenderCache.has(feature)) featureRenderCache.set(feature, { bounds: boundsFromFeatures([feature]) });
@@ -684,6 +687,7 @@ function renderBatchedGeography(geography = el.mapSvg.querySelector(".map-geogra
   // Once every place is drawn, panning or zooming out never needs another build.
   if (items.length === renderedFeatures.length) Object.assign(batchedViewport, { minX: -1e9, minY: -1e9, maxX: 1e9, maxY: 1e9 });
   geography.replaceChildren();
+  if (typeof renderLandArt === "function") renderLandArt(renderedFeatures, mapContentViewBox, geography);
   const batches = new Map(), selected = [];
   renderedBatchOrder = new Map();
   for (const item of items.sort((a, b) => a.record - b.record)) {
@@ -695,7 +699,7 @@ function renderBatchedGeography(geography = el.mapSvg.querySelector(".map-geogra
   for (const [color, features] of batches) {
     renderedBatchOrder.set(color, renderedBatchOrder.size);
     geography.appendChild(createSvgElement("path", {
-    class: "map-batch", d: features.map((feature) => mapGeometryPath(feature, true)).join(" "), fill: color, "fill-rule": "nonzero",
+    class: "map-batch", d: features.map((feature) => mapGeometryPath(feature, true)).join(" "), fill: color, "fill-rule": "nonzero", ...landOpacity(),
     stroke: state.borderColor, "stroke-width": renderedBorderWidth, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke", "data-feature-count": features.length
     }));
   }
@@ -705,7 +709,7 @@ function renderBatchedGeography(geography = el.mapSvg.querySelector(".map-geogra
 
 function selectedOverlay(feature, record) {
     const group = createSvgElement("g", { class: "map-feature is-selected", "data-code": feature.code, "data-record": record, tabindex: 0, role: "button", "aria-label": `${feature.name}. Press Enter for details and editing.` });
-    group.appendChild(createSvgElement("path", { d: mapGeometryPath(feature), fill: getFeatureFill(feature, renderedValues.get(feature.code), renderedScale), "fill-rule": "evenodd", stroke: state.highlightColor, "stroke-width": renderedBorderWidth + 1.4, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+    group.appendChild(createSvgElement("path", { d: mapGeometryPath(feature), fill: getFeatureFill(feature, renderedValues.get(feature.code), renderedScale), "fill-rule": "evenodd", ...landOpacity(), stroke: state.highlightColor, "stroke-width": renderedBorderWidth + 1.4, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
     return group;
 }
 
@@ -752,7 +756,7 @@ function renderPlaceLabels(features, join, viewBox, target = el.mapSvg) {
     const cache = cachedFeatureGeometry(feature);
     if (!Object.hasOwn(cache, "labelPoint")) cache.labelPoint = labelPointForFeature(feature);
     if (!cache.labelPoint) continue;
-    const options = { point: cache.labelPoint, fontSize, showName: ["name", "both"].includes(state.labelMode),
+    const options = { point: cache.labelPoint, fontSize, color: state.page.labelColor, halo: state.page.labelHalo, weight: state.page.labelWeight, showName: ["name", "both"].includes(state.labelMode),
       showValue: ["value", "both"].includes(state.labelMode), customLabel: customLabelForFeature(feature, join),
       valueLabel: state.mapMode === "categories" ? categoryForPlace(feature.code)?.name || "Unassigned" : undefined };
     const value = join.valueByCode.get(feature.code), lines = formatFeatureLabel(feature, value, options);
@@ -798,31 +802,34 @@ function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
   const entries = legendEntries(scale, features, join, viewBox);
   if (!entries.length) return;
   const unit = layoutUnitsPerPixel(viewBox), size = 12 * unit * state.legendScale, padding = size * 0.8, glyph = size * 0.58 * mapFont().wide, boldGlyph = size * 0.62 * mapFont().wide;
-  const symbolWidth = Math.max(size * 2, ...entries.map((entry) => (entry.radius || 0) * 2)), textLeft = symbolWidth + size * 0.8;
-  const columns = Math.max(1, Math.min(Number(state.legendColumns) || 1, entries.length, Math.floor(viewBox[2] * 0.85 / (110 * unit)) || 1));
+  const symbolWidth = Math.max(size * 2, ...entries.map((entry) => (entry.radius || 0) * 2)), textLeft = symbolWidth + size * 0.8, { legendTitleSize: titleScale, legendSwatch } = state.page, titleSize = size * titleScale;
+  // A bar only suits ordered color groups; circles, points and "no statistic" stay as rows under it.
+  const ordered = entries.filter((entry) => entry.index >= 0), bar = state.page.legendLayout === "bar" && state.mapMode !== "categories" && ordered.length > 1 ? legendBar(scale, ordered, size, glyph, viewBox[2] * 0.85 - padding * 2) : null, listed = bar ? entries.filter((entry) => entry.index < 0) : entries;
+  const columns = Math.max(1, Math.min(Number(state.legendColumns) || 1, listed.length || 1, Math.floor(viewBox[2] * 0.85 / (110 * unit)) || 1));
   // On narrow country maps the legend fits in the sea west of Luzon, which has more room than the northeast corner.
   const beside = layoutCanvasWidth() < 600 && getScope().type === "country" && columns === 1;
   const maxColumnWidth = Math.min(260 * unit, viewBox[2] * (beside ? 0.39 : 0.85) / columns), maxChars = Math.max(3, Math.floor((maxColumnWidth - padding * 2 - textLeft) / glyph));
   const heading = state.legendTitle.trim() || (state.mapMode === "categories" ? "Categories" : statisticHeading());
-  const titleLines = wrapLayoutText(heading, Math.max(3, Math.floor((maxColumnWidth * columns - padding * 2) / boldGlyph)));
-  const rows = entries.map((entry) => ({ ...entry, lines: wrapLayoutText(entry.label, maxChars) }));
-  const columnWidth = Math.min(maxColumnWidth, Math.max(
+  const titleLines = wrapLayoutText(heading, Math.max(3, Math.floor((Math.max(bar ? bar.width + padding * 2 : 0, maxColumnWidth * columns) - padding * 2) / (boldGlyph * titleScale))));
+  const rows = listed.map((entry) => ({ ...entry, lines: wrapLayoutText(entry.label, maxChars) }));
+  const columnWidth = Math.min(Math.max(maxColumnWidth, bar ? (bar.width + padding * 2) / columns : 0), Math.max(
     ...rows.flatMap((row) => row.lines.map((line) => padding * 2 + textLeft + line.length * glyph)),
-    ...titleLines.map((line) => (padding * 2 + line.length * boldGlyph) / columns)
+    ...titleLines.map((line) => (padding * 2 + line.length * boldGlyph * titleScale) / columns), bar ? (bar.width + padding * 2) / columns : 0
   ));
   const rowsPerColumn = Math.ceil(rows.length / columns), rowHeight = (row) => Math.max(1.5 * size, (row.lines.length * 1.2 + 0.3) * size, (row.radius || 0) * 2.1);
   const width = columnWidth * columns;
-  const height = padding * 2 + titleLines.length * size * 1.25 + size * 0.5 + Math.max(...Array.from({ length: columns }, (_, index) => rows.slice(index * rowsPerColumn, (index + 1) * rowsPerColumn).reduce((sum, row) => sum + rowHeight(row), 0)));
+  const height = padding * 2 + titleLines.length * titleSize * 1.25 + size * 0.5 + (bar ? bar.height : 0) + Math.max(0, ...Array.from({ length: columns }, (_, index) => rows.slice(index * rowsPerColumn, (index + 1) * rowsPerColumn).reduce((sum, row) => sum + rowHeight(row), 0)));
   const legend = createSvgElement("g", { class: "map-export-legend", "font-family": mapFontFamily(), "font-size": size, fill: state.legendTextColor });
-  legend.appendChild(createSvgElement("rect", { x: 0, y: 0, width, height, rx: size * 0.4, fill: state.legendBackgroundColor, "fill-opacity": state.legendBackgroundOpacity }));
+  legend.appendChild(createSvgElement("rect", { x: 0, y: 0, width, height, rx: size * state.page.legendRadius, fill: state.legendBackgroundColor, "fill-opacity": state.legendBackgroundOpacity, ...(state.page.legendOutline ? { stroke: state.page.legendOutline, "stroke-width": size * 0.08 } : {}) }));
   let top = padding;
-  titleLines.forEach((line) => { const text = createSvgElement("text", { x: padding, y: top + size, "font-weight": 700 }); text.textContent = line; legend.appendChild(text); top += size * 1.25; });
+  titleLines.forEach((line) => { const text = createSvgElement("text", { x: padding, y: top + titleSize, "font-size": titleSize, "font-weight": 700 }); text.textContent = line; legend.appendChild(text); top += titleSize * 1.25; });
   top += size * 0.5;
+  if (bar) { bar.draw(legend, padding, top); top += bar.height; }
   const rowTop = top;
   rows.forEach((row, rowIndex) => {
     const column = Math.floor(rowIndex / rowsPerColumn), left = padding + column * columnWidth;
     if (rowIndex % rowsPerColumn === 0) top = rowTop;
-    legend.appendChild(row.radius ? createSvgElement("circle", { cx: left + symbolWidth / 2, cy: top + rowHeight(row) / 2, r: row.radius, fill: row.color, "fill-opacity": row.solid ? 1 : 0.65 }) : createSvgElement("rect", { x: left, y: top, width: size * 2, height: size * 1.2, fill: row.color, stroke: state.legendTextColor, "stroke-opacity": 0.3, "stroke-width": 0.6, "vector-effect": "non-scaling-stroke" }));
+    legend.appendChild(row.radius ? createSvgElement("circle", { cx: left + symbolWidth / 2, cy: top + rowHeight(row) / 2, r: row.radius, fill: row.color, "fill-opacity": row.solid ? 1 : 0.65 }) : createSvgElement("rect", { x: left + (legendSwatch === "round" ? size * 0.4 : 0), y: top + (legendSwatch === "line" ? size * 0.42 : 0), width: size * (legendSwatch === "round" ? 1.2 : 2), height: size * (legendSwatch === "line" ? 0.36 : 1.2), rx: legendSwatch === "round" ? size * 0.6 : 0, fill: row.color, stroke: state.legendTextColor, "stroke-opacity": 0.3, "stroke-width": 0.6, "vector-effect": "non-scaling-stroke" }));
     row.lines.forEach((line, index) => { const text = createSvgElement("text", { x: left + textLeft, y: top + (row.radius ? rowHeight(row) / 2 + size * 0.35 : size) + size * index * 1.2 }); text.textContent = line; legend.appendChild(text); });
     top += rowHeight(row);
   });
@@ -831,7 +838,21 @@ function renderMapLegend(scale, features, join, viewBox, target = el.mapSvg) {
     const metrics = layoutItemMetrics.get(node);
     return Math.max(bottom, Number(node.getAttribute("data-layout-y")) + (metrics?.height || 0) / viewBox[3]);
   }, 0);
-  addLayoutItem("legend", legend, viewBox, target, { width, height }, { x: beside ? 0.04 : 0.96 - width / viewBox[2], y: canvasWidth < 600 ? Math.max(0.14, textBottom + 0.035) : 0.045 });
+  addLayoutItem("legend", legend, viewBox, target, { width, height }, { x: beside ? 0.04 + pageInset() : 0.96 - pageInset() - width / viewBox[2], y: canvasWidth < 600 ? Math.max(0.14, textBottom + 0.035) : 0.045 + pageInset() });
+}
+
+// One strip of color with the values where each group ends written below it.
+function legendBar(scale, entries, size, glyph, room) {
+  const named = state.legendLabels.some((label) => label?.trim()), edges = named ? entries.map((entry) => entry.label) : scale.labels?.length === entries.length + 1 ? scale.labels : [entries[0].autoLabel, ...entries.slice(1).map(() => ""), entries.at(-1).autoLabel];
+  const longest = Math.max(...edges.map((label) => label.length)) * glyph * 0.85, overhang = named ? 0 : longest / 2, step = Math.min(Math.max(size * 2.2, longest + size * 0.6), (room - overhang * 2) / entries.length), every = Math.max(1, Math.ceil((longest + size * 0.3) / step)), last = edges.length - 1;
+  return { width: step * entries.length + overhang * 2, height: size * 2.6, draw(legend, left, top) {
+    entries.forEach((entry, index) => legend.appendChild(createSvgElement("rect", { x: left + overhang + index * step, y: top, width: step, height: size * 1.1, fill: entry.color })));
+    edges.forEach((label, index) => {
+      // When labels would touch, only some are written; the last one always is.
+      if (!label || label.endsWith("∞") || (index !== last && (index % every || last - index < every))) return;
+      const text = createSvgElement("text", { x: left + overhang + (index + (named ? 0.5 : 0)) * step, y: top + size * 2.05, "font-size": size * 0.85, "text-anchor": "middle" }); text.textContent = label; legend.appendChild(text);
+    });
+  } };
 }
 
 function legendEntries(scale, features, join, viewBox = null) {
@@ -888,15 +909,17 @@ function wrapLayoutText(text, length) {
 
 function addLayoutItem(id, group, viewBox, target, fallback, defaultPosition) {
   group.setAttribute("data-layout-item", id);
-  group.setAttribute("class", `${group.getAttribute("class") || ""} layout-item${layoutEditor.selected === id ? " is-layout-selected" : ""}`.trim());
+  group.setAttribute("class", `${group.getAttribute("class") || ""} layout-item${layoutEditor.selected === id || layoutEditor.also.includes(id) ? " is-layout-selected" : ""}`.trim());
   target.appendChild(group);
   const measured = group.getBBox?.();
   const box = measured?.width > 0 && measured?.height > 0 ? measured : { x: 0, y: 0, ...fallback };
   const margin = 6 * layoutUnitsPerPixel(viewBox);
-  const fit = Math.max(0.001, Math.min(1, (viewBox[2] - margin * 2) / box.width, (viewBox[3] - margin * 2) / box.height));
+  // Design items keep the size they were given and may run past the edge of the page.
+  const free = state.designItems.some((item) => item.id === id);
+  const fit = free ? 1 : Math.max(0.001, Math.min(1, (viewBox[2] - margin * 2) / box.width, (viewBox[3] - margin * 2) / box.height));
   const rotation = state.designItems.find((item) => item.id === id)?.rotation || 0;
-  layoutItemMetrics.set(group, { box, fit, rotation, width: box.width * fit, height: box.height * fit, viewBox });
-  positionLayoutItem(group, state.layoutPositions[id] || defaultPosition);
+  layoutItemMetrics.set(group, { box, fit, free, rotation, width: box.width * fit, height: box.height * fit, viewBox });
+  positionLayoutItem(group, state.layoutPositions[id] || (typeof defaultPosition === "function" ? defaultPosition(layoutItemMetrics.get(group)) : defaultPosition));
   if (layoutEditor.enabled) {
     group.setAttribute("tabindex", "0"); group.setAttribute("role", "button");
     group.setAttribute("aria-label", `Move ${id === "source" ? "source note" : typeof designItemName === "function" ? designItemName(id) : id}. Arrow keys move; Shift moves farther.`);
@@ -907,19 +930,21 @@ function addLayoutItem(id, group, viewBox, target, fallback, defaultPosition) {
 function positionLayoutItem(group, position) {
   const metrics = layoutItemMetrics.get(group);
   if (!metrics) return null;
-  const { box, fit, rotation, width, height, viewBox: [x, y, canvasWidth, canvasHeight] } = metrics;
+  const { box, fit, free, rotation, width, height, viewBox: [x, y, canvasWidth, canvasHeight] } = metrics;
   const marginX = Math.min(0.02, 6 / Math.max(1, el.mapSvg.getBoundingClientRect().width));
   const marginY = marginX * canvasWidth / canvasHeight;
-  const next = { x: clamp(position.x, marginX, Math.max(marginX, 1 - width / canvasWidth - marginX)), y: clamp(position.y, marginY, Math.max(marginY, 1 - height / canvasHeight - marginY)) };
+  const next = free ? { x: clamp(position.x, 0.02 - width / canvasWidth, 0.98), y: clamp(position.y, 0.02 - height / canvasHeight, 0.98) } : { x: clamp(position.x, marginX, Math.max(marginX, 1 - width / canvasWidth - marginX)), y: clamp(position.y, marginY, Math.max(marginY, 1 - height / canvasHeight - marginY)) };
   group.setAttribute("transform", `translate(${x + next.x * canvasWidth} ${y + next.y * canvasHeight}) scale(${fit}) translate(${-box.x} ${-box.y})${rotation ? ` rotate(${rotation} ${box.x + box.width / 2} ${box.y + box.height / 2})` : ""}`);
   group.setAttribute("data-layout-x", next.x); group.setAttribute("data-layout-y", next.y);
   return next;
 }
 
-function selectLayoutItem(id) {
+function selectLayoutItem(id, keep = false) {
   if (id && !["legend", "title", "subtitle", "source"].includes(id) && !(typeof isDesignItem === "function" && isDesignItem(id))) return;
+  // In the page editor, choosing one item of a group chooses the whole group.
+  if (layoutEditor.design) { const chosen = selectedLayoutIds(); layoutEditor.also = keep && chosen.includes(id) ? chosen.filter((other) => other !== id) : groupMembers(id); } else layoutEditor.also = [];
   layoutEditor.selected = id;
-  el.mapSvg.querySelectorAll("[data-layout-item]").forEach((group) => group.classList.toggle("is-layout-selected", group.getAttribute("data-layout-item") === id));
+  el.mapSvg.querySelectorAll("[data-layout-item]").forEach((group) => group.classList.toggle("is-layout-selected", group.getAttribute("data-layout-item") === id || layoutEditor.also.includes(group.getAttribute("data-layout-item"))));
   syncLayoutControls();
   if (typeof syncDesignControls === "function") syncDesignControls(true);
 }
@@ -951,7 +976,7 @@ function moveLayoutItem(id, position) {
   const next = positionLayoutItem(group, position);
   if (next) state.layoutPositions[id] = next;
   if (typeof updateCalloutLines === "function") updateCalloutLines();
-  selectLayoutItem(id);
+  selectLayoutItem(id, true);
 }
 
 function setLayoutPreset(id, preset) {
@@ -990,13 +1015,18 @@ function resizeMapViewport() {
 function renderNavigationLayout(focusedItem = document.activeElement?.closest?.("[data-layout-item]")?.getAttribute("data-layout-item")) {
   const layout = el.mapSvg.querySelector(".map-layout");
   if (!layout || !renderedJoin) return;
+  const backdrop = el.mapSvg.querySelector(".map-backdrop") || layout;
   layout.replaceChildren();
+  if (backdrop !== layout) { backdrop.replaceChildren(); backdrop.removeAttribute("transform"); }
   layout.removeAttribute("transform");
   mapLayoutViewBox = [...mapViewBox];
+  const art = typeof pageArt === "function" ? pageArt(mapViewBox) : null;
+  if (art) backdrop.appendChild(art.under);
   if (state.showLayoutText) renderLayoutText(mapViewBox, layout);
   renderMapLegend(renderedScale || buildScale(renderedFeatures, renderedValues), renderedFeatures, renderedJoin, mapViewBox, layout);
   if (typeof renderMapInset === "function") renderMapInset(mapViewBox, layout, renderedJoin);
-  if (typeof renderDesignItems === "function") renderDesignItems(mapViewBox, layout);
+  if (typeof renderDesignItems === "function") renderDesignItems(mapViewBox, layout, backdrop);
+  if (art) layout.appendChild(art.over);
   el.mapSvg.classList.toggle("is-arranging", layoutEditor.enabled);
   if (layoutEditor.enabled && focusedItem) el.mapSvg.querySelector(`[data-layout-item="${focusedItem}"]`)?.focus?.();
 }
@@ -1004,7 +1034,7 @@ function renderNavigationLayout(focusedItem = document.activeElement?.closest?.(
 // Repainting thousands of shapes per frame is the slow part of a gesture. While one is active, large maps
 // keep the painted geography and only move its layer; settleMapViewport then repaints it sharply in place.
 function moveMapViewport(box) {
-  const geography = renderedFeatures.length > 500 || renderedFeatures[0]?.parts ? el.mapSvg.querySelector(".map-geography") : null;
+  const geography = renderedFeatures.length > 500 || renderedFeatures[0]?.parts || state.page.coast !== "none" || state.page.shadowBlur ? el.mapSvg.querySelector(".map-geography") : null;
   if (!geography) { updateMapViewport(box); return; }
   if (!mapPaintedViewBox) {
     mapPaintedViewBox = mapViewBox;
@@ -1033,8 +1063,7 @@ function updateMapViewport(box) {
   el.mapSvg.querySelectorAll(".map-background, .map-viewport-clip").forEach((node) => {
     ["x", "y", "width", "height"].forEach((key, index) => node.setAttribute(key, box[index]));
   });
-  const layout = el.mapSvg.querySelector(".map-layout");
-  if (layout && mapLayoutViewBox) {
+  if (mapLayoutViewBox) for (const layout of el.mapSvg.querySelectorAll(".map-layout, .map-backdrop")) {
     const [x, y, width, height] = mapLayoutViewBox;
     layout.setAttribute("transform", `translate(${box[0]} ${box[1]}) scale(${box[2] / width} ${box[3] / height}) translate(${-x} ${-y})`);
   }
@@ -1052,11 +1081,12 @@ function refreshNavigationLabels() {
   const width = borderWidthFor(renderedFeatures, mapViewBox, mapCanvasSize?.width || 900);
   if (width !== renderedBorderWidth) {
     renderedBorderWidth = width;
-    geography.querySelectorAll(".map-batch, .map-feature > path").forEach((node) => node.setAttribute("stroke-width", node.parentNode?.classList?.contains("is-selected") ? width + 1.4 : width));
+    geography.querySelectorAll(".map-batch, .map-borders, .map-feature > path").forEach((node) => node.setAttribute("stroke-width", node.parentNode?.classList?.contains("is-selected") ? width + 1.4 : width));
   }
   renderBubbles(renderedFeatures, renderedJoin, mapViewBox, geography);
   renderPlaceLabels(renderedFeatures, renderedJoin, mapViewBox, geography);
   if (typeof renderPoints === "function") renderPoints(mapViewBox, geography);
+  if (state.designItems.some((item) => item.type === "scale")) renderNavigationLayout();
   maybeLoadViewportBoundaryDetail();
 }
 
@@ -1130,7 +1160,7 @@ function bindMapNavigation() {
     if (el.mapSvg.hasPointerCapture?.(event.pointerId)) el.mapSvg.releasePointerCapture(event.pointerId);
     el.mapSvg.classList.remove("is-panning");
     if (finished.layoutId) {
-      if (layoutEditor.design) clearSnapGuides();
+      if (layoutEditor.design) { clearSnapGuides(); if (event.type === "pointercancel") Object.assign(state.layoutPositions, finished.starts); }
       if (event.type === "pointercancel") {
         if (finished.savedPosition) state.layoutPositions[finished.layoutId] = finished.savedPosition;
         else delete state.layoutPositions[finished.layoutId];
@@ -1146,7 +1176,8 @@ function bindMapNavigation() {
     if (layoutEditor.enabled) {
       const item = event.target.closest?.("[data-layout-item]");
       if (layoutEditor.picking && !item && pickCalloutPlace(mapFeatureFromEvent(event))) return;
-      if (item) selectLayoutItem(item.getAttribute("data-layout-item"));
+      // Shift was already handled when the pointer went down.
+      if (item) { if (!(layoutEditor.design && event.shiftKey)) selectLayoutItem(item.getAttribute("data-layout-item")); }
       else if (layoutEditor.design) selectLayoutItem("");
       return;
     }
@@ -1168,7 +1199,7 @@ function bindMapNavigation() {
   el.mapSvg.addEventListener("keydown", (event) => {
     if (layoutEditor.enabled && event.key === "Escape") { event.preventDefault(); event.stopPropagation?.(); setLayoutEditMode(false); return; }
     const item = event.target.closest?.("[data-layout-item]");
-    if (layoutEditor.enabled && item && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+    if (layoutEditor.enabled && !layoutEditor.design && item && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
       event.preventDefault(); event.stopPropagation?.();
       const amount = event.shiftKey ? 0.05 : 0.01;
       moveLayoutItem(item.getAttribute("data-layout-item"), { x: Number(item.getAttribute("data-layout-x")) + (event.key === "ArrowRight" ? amount : event.key === "ArrowLeft" ? -amount : 0), y: Number(item.getAttribute("data-layout-y")) + (event.key === "ArrowDown" ? amount : event.key === "ArrowUp" ? -amount : 0) });
@@ -1207,8 +1238,9 @@ function bindMapNavigation() {
     if (layoutEditor.enabled && (item || !layoutEditor.design)) {
       if (!item) return;
       const layoutId = item.getAttribute("data-layout-item");
-      selectLayoutItem(layoutId); item.focus?.();
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, layoutId, position: { x: Number(item.getAttribute("data-layout-x")), y: Number(item.getAttribute("data-layout-y")) }, savedPosition: state.layoutPositions[layoutId] ? { ...state.layoutPositions[layoutId] } : null };
+      if (layoutEditor.design && event.shiftKey) { toggleLayoutSelection(layoutId); moved = false; return; }
+      selectLayoutItem(layoutId, true); item.focus?.();
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, layoutId, position: { x: Number(item.getAttribute("data-layout-x")), y: Number(item.getAttribute("data-layout-y")) }, savedPosition: state.layoutPositions[layoutId] ? { ...state.layoutPositions[layoutId] } : null, starts: layoutEditor.design ? layoutStarts(movableIds()) : null };
       moved = false; hideTooltip();
       return;
     }
@@ -1240,7 +1272,7 @@ function bindMapNavigation() {
         if (drag.layoutId) {
           const rect = el.mapSvg.getBoundingClientRect();
           const position = { x: drag.position.x + dx / rect.width, y: drag.position.y + dy / rect.height };
-          moveLayoutItem(drag.layoutId, layoutEditor.design && !event.altKey ? snapLayoutPosition(drag.layoutId, position) : position);
+          if (drag.starts) moveSelection(drag.layoutId, event.altKey ? position : snapLayoutPosition(drag.layoutId, position), drag.starts); else moveLayoutItem(drag.layoutId, position);
         } else {
           const matrix = drag.inverse;
           moveMapViewport([drag.box[0] - dx * matrix.a - dy * matrix.c, drag.box[1] - dx * matrix.b - dy * matrix.d, drag.box[2], drag.box[3]]);
@@ -1274,25 +1306,31 @@ function bindMapNavigation() {
   }
 }
 
+function pageInset() { const { frame, frameInset, frameWidth } = state.page; return frame === "none" ? 0 : frameInset / 100 + frameWidth / 400 + 0.01; }
+
 function renderLayoutText(viewBox, target = el.mapSvg) {
-  const unit = layoutUnitsPerPixel(viewBox), width = viewBox[2], height = viewBox[3];
-  const narrow = layoutCanvasWidth() < 600, wide = mapFont().wide;
-  let nextY = 0.025;
+  const unit = layoutUnitsPerPixel(viewBox), width = viewBox[2], height = viewBox[3], { page } = state;
+  const narrow = layoutCanvasWidth() < 600;
+  // Inside a frame, text starts further in so the frame never crosses it.
+  const inset = pageInset();
+  let nextY = 0.025 + inset;
   const metric = activeMetricDetails();
   const source = [state.sourceNote, [metric.period, metric.source].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
-  for (const [id, content, baseSize, weight] of [["title", state.layoutTitle, 20, 800], ["subtitle", state.layoutSubtitle, 12, 400], ["source", source, 9, 400]]) {
+  for (const [id, content, baseSize, weight, color, look] of [
+    ["title", page.titleCaps ? state.layoutTitle.toUpperCase() : state.layoutTitle, 20 * page.titleSize, page.titleWeight, page.titleColor, { font: page.titleFont, align: page.titleAlign, spacing: page.titleSpacing, italic: page.titleItalic }],
+    ["subtitle", state.layoutSubtitle, 12 * page.subtitleSize, 400, page.subtitleColor, { align: page.titleAlign }], ["source", source, 9 * page.sourceSize, 400, "", {}]]) {
     if (!content.trim()) continue;
-    const size = baseSize * unit * state.layoutTextScale;
-    const maxWidth = width * (id === "source" || narrow ? 0.9 : 0.62);
-    const lines = wrapLayoutText(content.trim(), Math.max(8, Math.floor(maxWidth / (size * 0.6 * wide))));
-    const group = createSvgElement("g", { "font-family": mapFontFamily(), fill: state.layoutTextColor });
+    const size = baseSize * unit * state.layoutTextScale, { font, align = "left", spacing = 0, italic } = look, glyph = 0.6 * mapFont(font).wide * (id === "title" && page.titleCaps ? 1.15 : 1) + spacing;
+    const maxWidth = width * (id === "source" || narrow || align !== "left" ? 0.9 : 0.62);
+    const lines = wrapLayoutText(content.trim(), Math.max(8, Math.floor(maxWidth / (size * glyph))));
+    const group = createSvgElement("g", { "font-family": mapFontFamily(font), fill: color || state.layoutTextColor, ...(align === "left" ? {} : { "text-anchor": align === "center" ? "middle" : "end" }), ...(spacing ? { "letter-spacing": spacing * size } : {}), ...(italic ? { "font-style": "italic" } : {}) });
     lines.forEach((line, index) => {
       const text = createSvgElement("text", { x: 0, y: size * (1 + index * 1.25), "font-size": size, "font-weight": weight });
       text.textContent = line;
       group.appendChild(text);
     });
-    const block = { width: Math.max(1, ...lines.map((line) => line.length)) * size * 0.6 * wide, height: size * (lines.length * 1.25) };
-    const position = id === "source" ? { x: 0.955 - block.width / width, y: 0.975 - block.height / height } : { x: 0.045, y: nextY };
+    const block = { width: Math.max(1, ...lines.map((line) => line.length)) * size * glyph, height: size * (lines.length * 1.25) }, top = nextY;
+    const position = id === "source" ? { x: 0.955 - inset - block.width / width, y: 0.975 - inset - block.height / height } : (metrics) => ({ x: align === "left" ? 0.045 + inset : align === "center" ? 0.5 - metrics.width / width / 2 : 0.955 - inset - metrics.width / width, y: top });
     addLayoutItem(id, group, viewBox, target, block, position);
     if (id !== "source") nextY += (layoutItemMetrics.get(group)?.height || block.height) / height + 0.012;
   }

@@ -7,6 +7,17 @@ const MAP_STYLE_DEFAULTS = {
   layoutTextColor: "#20231f", layoutTextScale: 1, layoutPositions: {}
 };
 
+// The look of the page, sea, coast, titles and legend. src/design-options.js describes each one.
+const DESIGN_SETTINGS = {
+  pageColor2: "", pageAngle: 90, pagePattern: "none", pagePatternColor: "#20231f", pagePatternSize: 1, pagePatternOpacity: 0.12, pageImage: "", pageImageOpacity: 0.35,
+  frame: "none", frameColor: "#20231f", frameWidth: 1.5, frameInset: 3,
+  shadowColor: "", shadowAngle: 55, shadowDistance: 1.3, shadowBlur: 0,
+  coast: "none", coastColor: "#7fb2c9", coastWidth: 3, borderStyle: "solid", landOpacity: 1, graticule: false, graticuleColor: "#9db4bf",
+  titleFont: "", titleColor: "", titleWeight: "800", titleSize: 1, titleAlign: "left", titleSpacing: 0, titleItalic: false, titleCaps: false, subtitleColor: "", subtitleSize: 1, sourceSize: 1,
+  labelColor: "#17211b", labelHalo: "#ffffff", labelWeight: "700",
+  legendLayout: "list", legendSwatch: "box", legendTitleSize: 1, legendOutline: "", legendRadius: 0.4
+};
+
 const state = {
   ...JSON.parse(JSON.stringify(MAP_STYLE_DEFAULTS)),
   mapMode: "statistics",
@@ -18,7 +29,7 @@ const state = {
   importProvenance: null,
   builtInData: "", rate: "none", symbol: "fill", bubbleData: "data:population",
   mapFont: "system", points: [], pointsLabel: "", pointColor: "#c2253b", pointSize: 1, pointLabels: false,
-  view3d: "flat", view3dTurn: -22, view3dTilt: 45, view3dHeight: 1, landShadow: false, designItems: [],
+  view3d: "flat", view3dTurn: -22, view3dTilt: 45, view3dHeight: 1, landShadow: false, designItems: [], page: { ...DESIGN_SETTINGS },
   scopeId: "PH",
   level: "province",
   boundarySource: "generated",
@@ -57,5 +68,5 @@ const state = {
   projectName: "Philippine map"
 };
 
-const layoutEditor = { enabled: false, design: false, selected: "legend" };
+const layoutEditor = { enabled: false, design: false, selected: "legend", also: [] };
 const el = {};

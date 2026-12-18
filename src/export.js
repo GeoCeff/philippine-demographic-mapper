@@ -3,7 +3,7 @@
 const PROJECT_STATE_KEYS = [
   "mapMode", "categoryGroups", "placeCategories", "hiddenCodes", "isolatedCodes", "isolationLevel",
   "legendColumns", "showInset", "insetCode", "insetPosition", "comparison", "importProvenance",
-  "view3d", "view3dTurn", "view3dTilt", "view3dHeight", "landShadow", "designItems", "bubbleData", "mapFont", "points", "pointsLabel", "pointColor", "pointSize", "pointLabels", "builtInData", "rate", "symbol", "scopeId", "level", "boundarySource", "palette", "classification", "customThresholds", "bins",
+  "view3d", "view3dTurn", "view3dTilt", "view3dHeight", "landShadow", "designItems", "page", "bubbleData", "mapFont", "points", "pointsLabel", "pointColor", "pointSize", "pointLabels", "builtInData", "rate", "symbol", "scopeId", "level", "boundarySource", "palette", "classification", "customThresholds", "bins",
   "borderColor", "borderWidth", "missingColor", "highlightColor", "backgroundColor", "transparent",
   "exportWidth", "exportHeight", "layoutTitle", "layoutSubtitle", "sourceNote", "showLayoutText", "projectName",
   "importedRows", "columns", "keyColumn", "valueColumn", "labelColumn", "labelMode", "labelSize",
@@ -127,20 +127,28 @@ function serializeMapSvg() {
   definitions.appendChild(clip);
   exportSvg.appendChild(definitions);
   exportSvg.appendChild(content);
+  // The page is drawn again for the size of the file, which can differ from the preview.
+  if (typeof pageArt === "function") {
+    content.querySelectorAll(".page-art").forEach((node) => node.remove());
+    const { under, over } = pageArt(viewBox);
+    if (under.childNodes.length) exportSvg.insertBefore(under, content);
+    if (over.childNodes.length) exportSvg.appendChild(over);
+  }
   if (!state.transparent) {
     const [x, y, width, height] = viewBox;
     exportSvg.insertBefore(createSvgElement("rect", { x, y, width, height, fill: state.backgroundColor }), exportSvg.firstChild);
   }
   const borderWidth = borderWidthFor(renderedFeatures, viewBox, state.exportWidth);
-  exportSvg.querySelectorAll(".map-batch").forEach((node) => node.setAttribute("stroke-width", borderWidth));
+  exportSvg.querySelectorAll(".map-batch, .map-borders").forEach((node) => node.setAttribute("stroke-width", borderWidth));
   exportSvg.querySelectorAll(".map-feature").forEach((node) => {
     node.removeAttribute("tabindex");
     node.removeAttribute("role");
-    for (const path of node.querySelectorAll?.("path") || []) { if (path.getAttribute("class") === "map-wall") continue; path.setAttribute("stroke", state.borderColor); path.setAttribute("stroke-width", borderWidth); }
+    for (const path of node.querySelectorAll?.("path") || []) { if (path.getAttribute("class") === "map-wall") continue; path.setAttribute("stroke", typeof dashedBorders === "function" && dashedBorders() ? "none" : state.borderColor); path.setAttribute("stroke-width", borderWidth); }
   });
   exportSvg.querySelectorAll("[data-editor-only]").forEach((node) => node.remove());
   exportSvg.querySelectorAll("[data-layout-item]").forEach((node) => {
     ["data-layout-item", "data-layout-x", "data-layout-y", "data-layout-width", "data-layout-height", "data-layout-selected", "tabindex", "role", "aria-label", "aria-selected", "aria-grabbed", "aria-roledescription"].forEach((key) => node.removeAttribute(key));
+    if (node.getAttribute("style") === "pointer-events:none") node.removeAttribute("style");
   });
   [exportSvg, ...exportSvg.querySelectorAll("[class]")].forEach((node) => {
     const classes = (node.getAttribute("class") || "").split(/\s+/).filter((name) => name && !["layout-item", "is-layout-selected", "is-arranging", "is-selected"].includes(name));
@@ -314,6 +322,7 @@ function validateProjectState(value) {
   for (const [key, min, max] of [["view3dTurn", -60, 60], ["view3dTilt", 25, 80], ["view3dHeight", 0.2, 2.5]]) if (Number.isFinite(value[key])) loaded[key] = clamp(value[key], min, max);
   if (typeof value.landShadow === "boolean") loaded.landShadow = value.landShadow;
   if (typeof validateDesignItems === "function") loaded.designItems = validateDesignItems(value.designItems);
+  if (typeof validatePageOptions === "function") loaded.page = validatePageOptions(value.page);
   if (["per1000", "perKm2"].includes(value.rate)) loaded.rate = value.rate;
   if (["bubbles", "both"].includes(value.symbol)) loaded.symbol = value.symbol;
   if (typeof value.bubbleData === "string" && /^(?:data|column):.{1,200}$/.test(value.bubbleData)) loaded.bubbleData = value.bubbleData;
@@ -370,7 +379,9 @@ function validateProjectState(value) {
   for (const key of ["legend", "title", "subtitle", "source", ...loaded.designItems.map((item) => item.id)]) {
     const position = value.layoutPositions && Object.hasOwn(value.layoutPositions, key) ? value.layoutPositions[key] : null;
     if (position && typeof position === "object" && !Array.isArray(position) && Object.hasOwn(position, "x") && Object.hasOwn(position, "y") && Number.isFinite(position.x) && Number.isFinite(position.y)) {
-      loaded.layoutPositions[key] = { x: clamp(position.x, 0, 1), y: clamp(position.y, 0, 1) };
+      // Design items may run past the edge of the page.
+      const low = key.startsWith("item-") ? -4 : 0;
+      loaded.layoutPositions[key] = { x: clamp(position.x, low, 1), y: clamp(position.y, low, 1) };
     }
   }
   if (!Object.hasOwn(PALETTES, loaded.palette)) loaded.palette = "density";
@@ -480,18 +491,22 @@ function batchMapSvg(features, join) {
   const metadata = createSvgElement("metadata", {}); metadata.textContent = JSON.stringify(mapProvenance()); svg.appendChild(metadata);
   const defs = createSvgElement("defs", {}); renderCategoryPatterns(defs, viewBox); svg.appendChild(defs);
   if (!state.transparent) svg.appendChild(createSvgElement("rect", { x: viewBox[0], y: viewBox[1], width: viewBox[2], height: viewBox[3], fill: state.backgroundColor }));
+  const art = typeof pageArt === "function" ? pageArt(viewBox) : null, dashed = art && dashedBorders() && features.length <= 3000;
+  if (art) { svg.appendChild(art.under); renderLandArt(features, viewBox, svg); }
   const scale = buildScale(features, join.valueByCode), groups = new Map(), borderWidth = borderWidthFor(features, viewBox, state.exportWidth);
   for (const feature of features) {
     const fill = getFeatureFill(feature, join.valueByCode.get(feature.code), scale);
     if (!groups.has(fill)) groups.set(fill, []); groups.get(fill).push(feature);
   }
-  for (const [fill, members] of groups) svg.appendChild(createSvgElement("path", { d: members.map((feature) => mapGeometryPath(feature, true)).join(" "), fill, "fill-rule": "nonzero", stroke: state.borderColor, "stroke-width": borderWidth, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }));
+  for (const [fill, members] of groups) svg.appendChild(createSvgElement("path", { d: members.map((feature) => mapGeometryPath(feature, true)).join(" "), fill, "fill-rule": "nonzero", "fill-opacity": state.page.landOpacity, stroke: dashed ? "none" : state.borderColor, "stroke-width": borderWidth, "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round" }));
+  if (dashed) renderDashedBorders(features, borderWidth, svg);
   renderBubbles(features, join, viewBox, svg);
   renderPlaceLabels(features, join, viewBox, svg);
   if (typeof renderPoints === "function" && state.points.length) { const kept = renderedFeatures; renderedFeatures = features; try { renderPoints(viewBox, svg); } finally { renderedFeatures = kept; } }
   if (state.showLayoutText) renderLayoutText(viewBox, svg);
   renderMapLegend(scale, features, join, viewBox, svg);
   renderMapInset(viewBox, svg, join, scale);
+  if (art) svg.appendChild(art.over);
   svg.querySelectorAll("[data-editor-only]").forEach((node) => node.remove());
   appendFontStyles(svg);
   return new XMLSerializer().serializeToString(svg);

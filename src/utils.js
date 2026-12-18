@@ -15,13 +15,20 @@ const MAP_FONTS = {
   geist: { label: "Geist · clean", family: "Geist, Arial, sans-serif", name: "Geist", file: "geist", weight: "100 900", wide: 1.04 },
   montserrat: { label: "Montserrat · infographic", family: "Montserrat, Arial, sans-serif", name: "Montserrat", file: "montserrat", weight: "100 900", wide: 1.12 },
   playfair: { label: "Playfair · editorial", family: "'Playfair Display', Georgia, serif", name: "Playfair Display", file: "playfair-display", weight: "400 900", wide: 1 },
-  bebas: { label: "Bebas · tall poster", family: "'Bebas Neue', Impact, sans-serif", name: "Bebas Neue", file: "bebas-neue", weight: "100 900", wide: 0.76 }
+  bebas: { label: "Bebas · tall poster", family: "'Bebas Neue', Impact, sans-serif", name: "Bebas Neue", file: "bebas-neue", weight: "100 900", wide: 0.76 },
+  oswald: { label: "Oswald · headline", family: "Oswald, Impact, sans-serif", name: "Oswald", file: "oswald", weight: "200 700", wide: 0.82 },
+  lora: { label: "Lora · book", family: "Lora, Georgia, serif", name: "Lora", file: "lora", weight: "400 700", wide: 1 },
+  bitter: { label: "Bitter · newspaper", family: "Bitter, Georgia, serif", name: "Bitter", file: "bitter", weight: "100 900", wide: 1.06 },
+  dmserif: { label: "DM Serif · display", family: "'DM Serif Display', Georgia, serif", name: "DM Serif Display", file: "dm-serif-display", weight: "100 900", wide: 0.98 },
+  nunito: { label: "Nunito · friendly", family: "Nunito, Arial, sans-serif", name: "Nunito", file: "nunito", weight: "200 1000", wide: 1 },
+  spacegrotesk: { label: "Space Grotesk · modern", family: "'Space Grotesk', Arial, sans-serif", name: "Space Grotesk", file: "space-grotesk", weight: "300 700", wide: 1.06 },
+  caveat: { label: "Caveat · handwriting", family: "Caveat, cursive", name: "Caveat", file: "caveat", weight: "400 700", wide: 0.78 }
 };
 function mapFont(id) { return MAP_FONTS[id || state.mapFont] || MAP_FONTS.system; }
 function mapFontFamily(id) { return mapFont(id).family; }
 
 const mapFontFiles = new Map();
-function mapFontsInUse() { return [...new Set([state.mapFont, ...state.designItems.map((item) => item.font)])].filter((id) => MAP_FONTS[id]?.file); }
+function mapFontsInUse() { return [...new Set([state.mapFont, state.page.titleFont, ...state.designItems.map((item) => item.font)])].filter((id) => MAP_FONTS[id]?.file); }
 function mapFontsMissing() { return mapFontsInUse().some((id) => !mapFontFiles.has(id)); }
 
 // Downloaded maps carry their fonts, so they look the same on every computer.

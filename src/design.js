@@ -1,143 +1,6 @@
 "use strict";
 
-// Design items are layout items like the title and legend, so dragging, arrow keys, saving and exporting already work for them.
-const DESIGN_TYPES = { text: "Text", number: "Big number", list: "Top places", facts: "Fact box", box: "Rectangle", circle: "Circle", line: "Line", picture: "Picture", callout: "Callout", map: "Small map" };
-const DESIGN_LIMIT = 40, PICTURE_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
-const DESIGN_DEFAULTS = { text: { text: "Your text", size: 22, color: "#20231f", font: "" }, number: { source: "total", text: "", size: 40, color: "#1f7a6d", font: "" }, list: { source: "top", text: "", size: 12, count: 5, color: "#1f7a6d" },
-  facts: { text: "", size: 12, color: "#1f7a6d" }, box: { width: 200, height: 90, color: "#dfe9e6" }, circle: { width: 90, height: 90, color: "#f2b632" }, line: { width: 200, height: 3, color: "#20231f" }, picture: { width: 160, height: 120 },
-  callout: { place: "", text: "", size: 11, color: "#1f7a6d" }, map: { source: "data:population2020", text: "", width: 120, shared: false } };
-
-function validateDesignItems(value) {
-  if (!Array.isArray(value)) return [];
-  const ids = new Set(), items = [];
-  let pictures = 0;
-  for (const raw of value.slice(0, DESIGN_LIMIT)) {
-    if (!raw || typeof raw !== "object" || !Object.hasOwn(DESIGN_TYPES, raw.type) || !/^item-[1-9]\d{0,5}$/.test(raw.id) || ids.has(raw.id)) continue;
-    const item = { id: raw.id, type: raw.type, ...DESIGN_DEFAULTS[raw.type] };
-    if (typeof raw.text === "string" && "text" in item) item.text = raw.text.slice(0, 1000);
-    if (typeof raw.color === "string" && /^#[0-9a-f]{6}$/i.test(raw.color)) item.color = raw.color.toLowerCase();
-    if (item.type === "map" ? typeof raw.source === "string" && SOURCE_PATTERN.test(raw.source) : ["total", "highest", "lowest", "middle", "top", "bottom"].includes(raw.source) && "source" in item) item.source = raw.source;
-    if ("font" in item && typeof raw.font === "string" && Object.hasOwn(MAP_FONTS, raw.font)) item.font = raw.font;
-    if ("place" in item && /^(?:\d{10}|NAMRIA_[A-Za-z0-9_]{1,60})$/.test(raw.place)) item.place = raw.place;
-    if ("shared" in item) item.shared = raw.shared === true;
-    if (Number.isFinite(raw.rotation) && raw.rotation) item.rotation = clamp(Math.round(raw.rotation), -180, 180);
-    for (const [key, min, max] of [["size", 6, 160], ["width", 4, 1500], ["height", 1, 1500], ["count", 1, 15]]) if (key in item && Number.isFinite(raw[key])) item[key] = clamp(raw[key], min, max);
-    if (item.type === "picture") {
-      if (typeof raw.picture !== "string" || raw.picture.length > 1_500_000 || !PICTURE_PATTERN.test(raw.picture) || (pictures += raw.picture.length) > 6_000_000) continue;
-      item.picture = raw.picture;
-    }
-    ids.add(item.id); items.push(item);
-  }
-  return items;
-}
-
-function designInk(color) { return relativeLuminance(hexToChannels(color)) > 0.4 ? "#20231f" : "#ffffff"; }
-
-// Draws one item in screen pixels and returns its size; the caller scales it to the map.
-function drawDesignItem(item, group) {
-  const font = mapFontFamily(item.font), estimate = (text, size) => String(text).length * size * 0.58 * mapFont(item.font).wide;
-  const text = (content, x, y, size, fill, extra = {}) => { const node = createSvgElement("text", { x, y, "font-size": size, "font-family": font, fill, ...extra }); node.textContent = content; group.appendChild(node); };
-  const shape = (tag, attributes) => group.appendChild(createSvgElement(tag, attributes));
-  const { size, color, width, height } = item, ink = state.layoutTextColor;
-  if (item.type === "box" || item.type === "line") { shape("rect", { x: 0, y: 0, width, height, rx: item.type === "box" ? 8 : 0, fill: color }); return { width, height }; }
-  if (item.type === "circle") { shape("ellipse", { cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2, fill: color }); return { width, height }; }
-  if (item.type === "picture") { shape("image", { href: item.picture, x: 0, y: 0, width, height, preserveAspectRatio: "xMidYMid meet" }); return { width, height }; }
-  if (item.type === "text") {
-    const lines = item.text.split(/\r?\n/);
-    lines.forEach((line, index) => text(line, 0, size * (1 + index * 1.25), size, color, { "font-weight": 700 }));
-    return { width: Math.max(size, ...lines.map((line) => estimate(line, size))), height: lines.length * size * 1.25 };
-  }
-  if (item.type === "map") return drawSmallMap(item, group, text);
-  if (item.type === "callout") {
-    const feature = renderedPlace(item.place), value = renderedValues.get(item.place), unit = activeMetricDetails().unit;
-    const detail = state.mapMode === "categories" ? categoryForPlace(item.place)?.name || "Unassigned" : Number.isFinite(value) ? `${statisticText(value)}${unit && unit !== "%" ? ` ${unit}` : ""}` : "No statistic";
-    const lines = [...(item.text || feature?.name || "Place not on this map").split(/\r?\n/), ...(feature ? [detail] : [])];
-    const boxWidth = Math.max(...lines.map((line) => estimate(line, size))) + size * 1.4, boxHeight = lines.length * size * 1.3 + size * 0.9;
-    shape("rect", { x: 0, y: 0, width: boxWidth, height: boxHeight, rx: size * 0.4, fill: state.backgroundColor, stroke: color, "stroke-width": 1.2 });
-    lines.forEach((line, index) => text(line, size * 0.7, size * (1.35 + index * 1.3), size, ink, { "font-weight": index === lines.length - 1 && feature ? 800 : 500 }));
-    return { width: boxWidth, height: boxHeight };
-  }
-  const ranked = state.mapMode === "categories" ? [] : rankedPlaces();
-  if (item.type === "number") {
-    const facts = new Map(quickFacts(ranked)), pick = item.source === "highest" || (item.source === "total" && !facts.has("Total")) ? ranked[0] : item.source === "lowest" ? ranked.at(-1) : null;
-    const value = pick ? statisticText(pick.value) : facts.get(item.source === "middle" ? "Middle place" : "Total") || "No data";
-    const label = item.text || (pick ? `${item.source === "lowest" ? "Lowest" : "Highest"}: ${pick.name}` : item.source === "total" ? `Total ${state.statisticLabel.toLowerCase()}` : "Middle place");
-    text(value, 0, size, size, color, { "font-weight": 800 }); text(label, 0, size * 1.45, size * 0.34, ink);
-    return { width: Math.max(estimate(value, size), estimate(label, size * 0.34)), height: size * 1.6 };
-  }
-  const list = item.type === "list", rows = list ? (item.source === "bottom" ? ranked.slice(-item.count).reverse() : ranked.slice(0, item.count)).map((place) => [place.name, statisticText(place.value), place.value]) : quickFacts(ranked);
-  const title = item.text || (list ? `${item.source === "bottom" ? "Lowest" : "Highest"}: ${state.statisticLabel}` : "Quick facts"), body = rows.length ? rows : [["No numbers on the map yet", ""]];
-  const boxWidth = Math.max(size * 18, estimate(title, size * 1.15) + size * 2, ...body.map(([name, value]) => estimate(name, size) + estimate(value, size) + size * 4)), rowHeight = size * (list ? 2.1 : 1.7), boxHeight = size * 3.2 + body.length * rowHeight;
-  shape("rect", { x: 0, y: 0, width: boxWidth, height: boxHeight, rx: size * 0.6, fill: list ? state.legendBackgroundColor : color, "fill-opacity": list ? state.legendBackgroundOpacity : 1 });
-  const onBox = list ? state.legendTextColor : designInk(color), largest = Math.max(1e-9, ...rows.map((row) => Math.abs(row[2] || 0)));
-  text(title, size, size * 1.9, size * 1.15, onBox, { "font-weight": 800 });
-  body.forEach(([name, value, amount], index) => {
-    const y = size * 3.4 + index * rowHeight;
-    text(name, size, y, size, onBox); text(value, boxWidth - size, y, size, onBox, { "text-anchor": "end", "font-weight": 700 });
-    if (list && Number.isFinite(amount)) shape("rect", { x: size, y: y + size * 0.4, width: (boxWidth - size * 2) * Math.abs(amount) / largest, height: size * 0.35, rx: size * 0.15, fill: color });
-  });
-  return { width: boxWidth, height: boxHeight };
-}
-
-const placesByCode = new WeakMap();
-function renderedPlace(code) {
-  if (!placesByCode.has(renderedFeatures)) placesByCode.set(renderedFeatures, new Map(renderedFeatures.map((feature) => [feature.code, feature])));
-  return placesByCode.get(renderedFeatures).get(code);
-}
-
-// Small maps do not need every bend of the coast: corners snap to a fine grid that neighbours share, which keeps files small.
-const smallShapes = new WeakMap();
-function smallShape(feature, grid) {
-  if (smallShapes.get(feature)?.grid === grid) return smallShapes.get(feature).path;
-  const path = feature.polygons.map((ring) => {
-    const points = ring.map((point) => `${Math.round(point.x / grid)} ${Math.round(point.y / grid)}`).filter((point, index, all) => point !== all[(index || all.length) - 1]);
-    return points.length > 2 ? `M${points.join("L")}Z` : "";
-  }).join("");
-  smallShapes.set(feature, { grid, path });
-  return path;
-}
-
-function drawSmallMap(item, group, text) {
-  const { width } = item, size = width * 0.075, ink = state.layoutTextColor, features = mapScene ? mapScene.features : renderedFeatures;
-  const titles = wrapLayoutText(item.text || sourceLabel(item.source), Math.max(6, Math.floor(width / (size * 0.6 * mapFont().wide)))), top = titles.length * size * 1.25 + size * 0.4;
-  titles.forEach((line, index) => text(line, 0, size * (1 + index * 1.25), size, ink, { "font-weight": 700 }));
-  const join = features.length <= 3000 ? joinForSource(item.source) : null, values = join ? features.map((feature) => join.valueByCode.get(feature.code)).filter(Number.isFinite) : [];
-  if (!values.length) {
-    text(features.length > 3000 ? "Too many places for a small map" : statisticsRequest ? "Loading…" : "No numbers at this map level", 0, top + size, size * 0.85, ink);
-    return { width, height: top + size * 1.6 };
-  }
-  const bounds = boundsFromFeatures(features), height = width * clamp(bounds.height / bounds.width, 0.4, 2), scale = Math.min(width / bounds.width, height / bounds.height), grid = Math.max(bounds.width, bounds.height) / 900;
-  const shared = mapItemShared(item), thresholds = item.source.startsWith("data:") && builtInDataset(item.source.slice(5))?.thresholds;
-  const colors = shared ? renderedScale : withState({ customColors: [], bins: 7, ...(thresholds ? { classification: "custom", customThresholds: thresholds, palette: "change" } : { classification: "quantile" }) }, () => buildScale(features, join.valueByCode));
-  const fills = new Map();
-  for (const feature of features) {
-    const value = join.valueByCode.get(feature.code), fill = Number.isFinite(value) ? colors.colorForValue(value) : state.missingColor;
-    fills.set(fill, (fills.get(fill) || "") + smallShape(feature, grid));
-  }
-  const land = createSvgElement("g", { transform: `translate(${(width - bounds.width * scale) / 2 - bounds.minX * scale} ${top - bounds.minY * scale}) scale(${scale * grid})`, stroke: state.borderColor, "stroke-width": 0.12 / (scale * grid), "stroke-linejoin": "round" });
-  for (const [fill, d] of fills) land.appendChild(createSvgElement("path", { d, fill, "fill-rule": "evenodd" }));
-  group.appendChild(land);
-  if (shared) return { width, height: top + height };
-  // A map with its own colors carries its own key.
-  const keyTop = top + height + size * 0.5, step = width / colors.colors.length, low = values.reduce((a, b) => Math.min(a, b)), high = values.reduce((a, b) => Math.max(a, b)), ends = thresholds ? [`${thresholds.split(",")[0]} or less`, `Over${thresholds.slice(thresholds.lastIndexOf(",") + 1)}`] : [formatNumber(low, 1), formatNumber(high, 1)];
-  colors.colors.forEach((fill, index) => group.appendChild(createSvgElement("rect", { x: index * step, y: keyTop, width: step, height: size * 0.6, fill })));
-  text(ends[0], 0, keyTop + size * 1.6, size * 0.8, ink); text(ends[1], width, keyTop + size * 1.6, size * 0.8, ink, { "text-anchor": "end" });
-  return { width, height: keyTop + size * 1.8 };
-}
-
-function renderDesignItems(viewBox, target) {
-  if (state.designItems.some((item) => item.type === "callout")) target.insertBefore(createSvgElement("g", { class: "callout-lines", "pointer-events": "none" }), target.firstChild);
-  // Sizes are fractions of the page, so a design looks the same on a phone, a large screen and in exports.
-  const unit = viewBox[2] / 400;
-  state.designItems.forEach((item, index) => {
-    const group = createSvgElement("g", {}), inner = createSvgElement("g", { transform: `scale(${unit})` });
-    const size = drawDesignItem(item, inner);
-    group.appendChild(inner);
-    addLayoutItem(item.id, group, viewBox, target, { width: size.width * unit, height: size.height * unit }, { x: 0.08 + index % 5 * 0.04, y: 0.2 + index % 5 * 0.05 });
-  });
-  updateCalloutLines();
-  showItemHandles();
-}
+// The page editor. Design items are layout items like the title and legend, so dragging, arrow keys, saving and exporting already work for them.
 
 // Lines run from a callout to its place and are placed again whenever either of them moves.
 function updateCalloutLines() {
@@ -153,8 +16,8 @@ function updateCalloutLines() {
     const across = (cache.labelPoint?.x - x) / boxWidth, down = (cache.labelPoint?.y - y) / boxHeight;
     if (!(across >= 0 && across <= 1 && down >= 0 && down <= 1)) continue;
     const end = { x: left + across * width, y: top + down * height }, unit = width / 400;
-    lines.appendChild(createSvgElement("line", { x1: left + Number(box.getAttribute("data-layout-x")) * width + metrics.width / 2, y1: top + Number(box.getAttribute("data-layout-y")) * height + metrics.height / 2, x2: end.x, y2: end.y, stroke: item.color, "stroke-width": unit * 1.2 }));
-    lines.appendChild(createSvgElement("circle", { cx: end.x, cy: end.y, r: unit * 2.6, fill: item.color, stroke: "#ffffff", "stroke-width": unit * 0.7 }));
+    lines.appendChild(createSvgElement("line", { x1: left + Number(box.getAttribute("data-layout-x")) * width + metrics.width / 2, y1: top + Number(box.getAttribute("data-layout-y")) * height + metrics.height / 2, x2: end.x, y2: end.y, stroke: item.color, "stroke-width": unit * 1.2, opacity: item.opacity }));
+    lines.appendChild(createSvgElement("circle", { cx: end.x, cy: end.y, r: unit * 2.6, fill: item.color, stroke: "#ffffff", "stroke-width": unit * 0.7, opacity: item.opacity }));
   }
 }
 
@@ -167,27 +30,71 @@ function pickCalloutPlace(feature) {
   return true;
 }
 
-// Handles sit inside the selected item, so they turn and move with it.
-function showItemHandles() {
-  el.mapSvg.querySelectorAll("[data-handle]").forEach((node) => node.remove());
-  const box = layoutEditor.design && isDesignItem(layoutEditor.selected) && el.mapSvg.querySelector(`[data-layout-item="${layoutEditor.selected}"]`), metrics = box && layoutItemMetrics.get(box);
-  if (!metrics) return;
-  const pixel = metrics.viewBox[2] / Math.max(1, el.mapSvg.getBoundingClientRect().width) / metrics.fit, { x, y, width, height } = metrics.box;
-  for (const [name, cx, cy] of [["resize", x + width, y + height], ["rotate", x + width / 2, y - 20 * pixel]]) {
-    const handle = createSvgElement("g", { "data-handle": name, "data-editor-only": "true" });
-    if (name === "rotate") handle.appendChild(createSvgElement("line", { x1: cx, y1: cy, x2: cx, y2: y, stroke: "#2563b0", "stroke-width": 1.5 * pixel }));
-    handle.appendChild(createSvgElement("circle", { cx, cy, r: 14 * pixel, fill: "transparent" }));
-    handle.appendChild(createSvgElement(name === "rotate" ? "circle" : "rect", { ...(name === "rotate" ? { cx, cy, r: 6 * pixel } : { x: cx - 5 * pixel, y: cy - 5 * pixel, width: 10 * pixel, height: 10 * pixel }), fill: "#ffffff", stroke: "#2563b0", "stroke-width": 2 * pixel }));
-    box.appendChild(handle);
+function isDesignItem(id) { return state.designItems?.some((item) => item.id === id); }
+function designItemName(id) { const item = state.designItems.find((entry) => entry.id === id); return item ? (item.type === "shape" ? SHAPE_NAMES[item.shape] : item.type === "icon" ? `${ICON_NAMES[item.icon]} icon` : ITEM_TYPES[item.type].name).toLowerCase() : id; }
+function selectedLayoutIds() { return [...new Set([layoutEditor.selected, ...layoutEditor.also])].filter(Boolean); }
+function selectedItems() { const ids = selectedLayoutIds(); return state.designItems.filter((item) => ids.includes(item.id)); }
+function groupMembers(id) { const group = state.designItems.find((item) => item.id === id)?.group; return group ? state.designItems.filter((item) => item.group === group && item.id !== id && !item.locked && !item.hidden).map((item) => item.id) : []; }
+
+function showSelection() {
+  const ids = selectedLayoutIds();
+  el.mapSvg.querySelectorAll("[data-layout-item]").forEach((node) => node.classList.toggle("is-layout-selected", ids.includes(node.getAttribute("data-layout-item"))));
+  syncLayoutControls(); syncDesignControls(true);
+}
+
+// Shift and a click adds an item to the selection, or takes it out again.
+function toggleLayoutSelection(id) {
+  const ids = selectedLayoutIds(), members = [id, ...groupMembers(id)], next = ids.includes(id) ? ids.filter((entry) => !members.includes(entry)) : [...ids, ...members];
+  layoutEditor.selected = next[0] || ""; layoutEditor.also = next.slice(1);
+  showSelection();
+}
+
+// Moves everything selected together, keeping the distances between items.
+function moveSelection(id, position, starts) {
+  const from = starts[id], dx = position.x - from.x, dy = position.y - from.y;
+  for (const [other, start] of Object.entries(starts)) {
+    const node = other !== id && el.mapSvg.querySelector(`[data-layout-item="${other}"]`), next = node && positionLayoutItem(node, { x: start.x + dx, y: start.y + dy });
+    if (next) state.layoutPositions[other] = next;
   }
+  moveLayoutItem(id, position);
+}
+function movableIds() { return selectedLayoutIds().filter((id) => !state.designItems.find((item) => item.id === id)?.locked); }
+function layoutStarts(ids) {
+  return Object.fromEntries(ids.map((id) => [id, el.mapSvg.querySelector(`[data-layout-item="${id}"]`)]).filter(([, node]) => node).map(([id, node]) => [id, { x: Number(node.getAttribute("data-layout-x")), y: Number(node.getAttribute("data-layout-y")) }]));
+}
+
+// Which handles an item has: "resize" keeps its shape or pulls both ways, "wide" and "tall" pull one side.
+const HANDLES = { text: ["wide"], line: ["wide"], shape: ["wide", "tall"], picture: ["wide", "tall"], chart: ["wide", "tall"] };
+
+// Handles have their own layer above everything, so items behind the map can be resized too.
+function showItemHandles() {
+  el.mapSvg.querySelectorAll(".item-handles").forEach((node) => node.remove());
+  const item = layoutEditor.design && !layoutEditor.also.length && state.designItems.find((entry) => entry.id === layoutEditor.selected && !entry.locked), box = item && el.mapSvg.querySelector(`[data-layout-item="${item.id}"]`), metrics = box && layoutItemMetrics.get(box);
+  if (!metrics) return;
+  const pixel = metrics.viewBox[2] / Math.max(1, el.mapSvg.getBoundingClientRect().width) / metrics.fit, { x, y, width, height } = metrics.box, layer = createSvgElement("g", { class: "item-handles", "data-editor-only": "true", transform: box.getAttribute("transform") });
+  const spots = { resize: [x + width, y + height], rotate: [x + width / 2, y - 20 * pixel], wide: [x + width, y + height / 2], tall: [x + width / 2, y + height] };
+  // Handles on a small item shrink or go, so its middle can always be dragged.
+  const reach = clamp(Math.min(width, height) * 0.35, 6 * pixel, 14 * pixel);
+  for (const name of ["rotate", ...(HANDLES[item.type] || []).filter((side) => item.type === "line" || (side === "wide" ? height : width) > 34 * pixel && (side === "wide" ? width : height) > 40 * pixel), ...(item.type === "line" ? [] : ["resize"])]) {
+    const [cx, cy] = spots[name], handle = createSvgElement("g", { "data-handle": name, "data-for": item.id });
+    if (name === "rotate") handle.appendChild(createSvgElement("line", { x1: cx, y1: cy, x2: cx, y2: y, stroke: "#2563b0", "stroke-width": 1.5 * pixel }));
+    handle.appendChild(createSvgElement("circle", { cx, cy, r: name === "rotate" ? 14 * pixel : reach, fill: "transparent" }));
+    const [w, h] = name === "wide" ? [6, 14] : name === "tall" ? [14, 6] : [10, 10];
+    handle.appendChild(createSvgElement(name === "rotate" ? "circle" : "rect", { ...(name === "rotate" ? { cx, cy, r: 6 * pixel } : { x: cx - w / 2 * pixel, y: cy - h / 2 * pixel, width: w * pixel, height: h * pixel, rx: name === "resize" ? 0 : 3 * pixel }), fill: "#ffffff", stroke: "#2563b0", "stroke-width": 2 * pixel }));
+    layer.appendChild(handle);
+  }
+  el.mapSvg.querySelector(".map-layout")?.appendChild(layer);
 }
 
 // Changes an item's size while the corner opposite the handle stays where it is, whatever its angle.
-function resizeDesignItem(item, start, scaleX, scaleY) {
-  const both = Math.max(scaleX, scaleY), { values, metrics, at } = start;
-  if ("size" in item) item.size = clamp(Math.round(values.size * both * 10) / 10, 6, 160);
-  else if (item.type === "map" || item.type === "picture") { item.width = clamp(Math.round(values.width * both), 12, 1500); if (values.height) item.height = Math.max(1, Math.round(values.height * item.width / values.width)); }
-  else { item.width = clamp(Math.round(values.width * scaleX), 4, 1500); item.height = clamp(Math.round(values.height * scaleY), 1, 1500); }
+function resizeDesignItem(item, start, scaleX, scaleY, handle = "resize", keepShape = false) {
+  const { values, metrics, at } = start, whole = (value, low) => clamp(Math.round(value), low, 1500), free = handle === "resize" && ["shape", "chart"].includes(item.type) && !keepShape, both = handle === "resize" && !free ? Math.max(scaleX, scaleY) : 0;
+  if (item.type === "text" && handle === "wide") item.wrap = whole((values.wrap || metrics.width / metrics.unit) * scaleX, 10);
+  else if ("size" in item && !("width" in item)) { const ratio = clamp(Math.round(values.size * both * 10) / 10, 4, 200) / values.size; item.size = values.size * ratio; if (values.wrap) item.wrap = whole(values.wrap * ratio, 10); }
+  else {
+    if (both) { item.width = whole(values.width * both, 4); if (values.height && item.type !== "line") item.height = Math.max(1, Math.round(values.height * item.width / values.width)); }
+    else { if (handle !== "tall") item.width = whole(values.width * scaleX, 4); if (handle !== "wide") item.height = whole(values.height * scaleY, 1); }
+  }
   renderNavigationLayout();
   const next = layoutItemMetrics.get(el.mapSvg.querySelector(`[data-layout-item="${item.id}"]`)), [, , width, height] = metrics.viewBox, angle = metrics.rotation * Math.PI / 180;
   const growX = (next.width - metrics.width) / 2, growY = (next.height - metrics.height) / 2;
@@ -199,9 +106,10 @@ function bindItemHandles() {
   // These run before the map's own handlers, and stop them only while a handle is held.
   const listen = (type, work) => el.mapSvg.addEventListener(type, (event) => { if (work(event)) { event.preventDefault(); event.stopImmediatePropagation(); } }, true);
   listen("pointerdown", (event) => {
-    const handle = event.button === 0 && event.target.closest?.("[data-handle]"), box = handle && handle.closest("[data-layout-item]"), item = box && state.designItems.find((entry) => entry.id === box.getAttribute("data-layout-item"));
-    if (!item || gesture) return Boolean(gesture);
-    const metrics = layoutItemMetrics.get(box), rect = el.mapSvg.getBoundingClientRect(), pixels = rect.width / metrics.viewBox[2], at = { x: Number(box.getAttribute("data-layout-x")), y: Number(box.getAttribute("data-layout-y")) };
+    const handle = event.button === 0 && event.target.closest?.("[data-handle]"), id = handle && handle.getAttribute("data-for"), item = id && state.designItems.find((entry) => entry.id === id), box = item && el.mapSvg.querySelector(`[data-layout-item="${id}"]`);
+    if (!box || gesture) return Boolean(gesture);
+    const metrics = { ...layoutItemMetrics.get(box) }, rect = el.mapSvg.getBoundingClientRect(), pixels = rect.width / metrics.viewBox[2], at = { x: Number(box.getAttribute("data-layout-x")), y: Number(box.getAttribute("data-layout-y")) };
+    metrics.unit = metrics.viewBox[2] / 400;
     gesture = { id: event.pointerId, kind: handle.getAttribute("data-handle"), item, values: { ...item }, metrics, at, pixels, x: event.clientX, y: event.clientY,
       center: { x: rect.left + at.x * rect.width + metrics.width * pixels / 2, y: rect.top + at.y * rect.height + metrics.height * pixels / 2 } };
     el.mapSvg.setPointerCapture(event.pointerId);
@@ -216,7 +124,7 @@ function bindItemHandles() {
       renderNavigationLayout(); syncDesignControls(true);
     } else {
       const angle = -metrics.rotation * Math.PI / 180, dx = (event.clientX - gesture.x) / pixels, dy = (event.clientY - gesture.y) / pixels;
-      resizeDesignItem(item, gesture, Math.max(0.05, 1 + (dx * Math.cos(angle) - dy * Math.sin(angle)) / metrics.width), Math.max(0.05, 1 + (dx * Math.sin(angle) + dy * Math.cos(angle)) / metrics.height));
+      resizeDesignItem(item, gesture, Math.max(0.05, 1 + (dx * Math.cos(angle) - dy * Math.sin(angle)) / metrics.width), Math.max(0.05, 1 + (dx * Math.sin(angle) + dy * Math.cos(angle)) / metrics.height), gesture.kind, event.shiftKey);
     }
     return true;
   });
@@ -237,17 +145,18 @@ function closestSnap(edges, targets, reach) {
   return best;
 }
 
-// Pulls a dragged item onto the page margins and center, or in line with another item, and shows which line it used.
+// Where each item is on the page, as fractions of it.
+function layoutBoxes(ids = null) {
+  return [...el.mapSvg.querySelectorAll("[data-layout-item]")].map((node) => { const metrics = layoutItemMetrics.get(node); return { id: node.getAttribute("data-layout-item"), x: Number(node.getAttribute("data-layout-x")), y: Number(node.getAttribute("data-layout-y")), width: metrics.width / metrics.viewBox[2], height: metrics.height / metrics.viewBox[3], turned: Boolean(metrics.rotation) }; }).filter((box) => !ids || ids.includes(box.id));
+}
+
+// Pulls a dragged item onto the page edges, margins and center, or in line with another item, and shows which line it used.
 function snapLayoutPosition(id, position) {
-  const rect = el.mapSvg.getBoundingClientRect(), boxes = [...el.mapSvg.querySelectorAll("[data-layout-item]")].map((node) => {
-    const metrics = layoutItemMetrics.get(node), own = node.getAttribute("data-layout-item") === id, width = metrics.width / metrics.viewBox[2], height = metrics.height / metrics.viewBox[3];
-    const [x, y] = own ? [position.x, position.y] : [Number(node.getAttribute("data-layout-x")), Number(node.getAttribute("data-layout-y"))];
-    // A turned item lines up by its center only, since its sides are no longer straight.
-    return { own, x: metrics.rotation ? [x + width / 2] : [x, x + width / 2, x + width], y: metrics.rotation ? [y + height / 2] : [y, y + height / 2, y + height] };
-  });
-  const own = boxes.find((box) => box.own), others = boxes.filter((box) => !box.own);
+  const rect = el.mapSvg.getBoundingClientRect(), moving = selectedLayoutIds(), boxes = layoutBoxes(), own = boxes.find((box) => box.id === id), others = boxes.filter((box) => box.id !== id && !moving.includes(box.id));
   if (!own) return position;
-  const across = closestSnap(own.x, [0.05, 0.5, 0.95, ...others.flatMap((box) => box.x)], 6 / rect.width), down = closestSnap(own.y, [0.05, 0.5, 0.95, ...others.flatMap((box) => box.y)], 6 / rect.height);
+  // A turned item lines up by its center only, since its sides are no longer straight.
+  const lines = (box, at, size) => box.turned ? [box[at] + box[size] / 2] : [box[at], box[at] + box[size] / 2, box[at] + box[size]], placed = { ...own, ...position }, page = [0, 0.05, 0.5, 0.95, 1];
+  const across = closestSnap(lines(placed, "x", "width"), [...page, ...others.flatMap((box) => lines(box, "x", "width"))], 6 / rect.width), down = closestSnap(lines(placed, "y", "height"), [...page, ...others.flatMap((box) => lines(box, "y", "height"))], 6 / rect.height);
   clearSnapGuides();
   const layout = el.mapSvg.querySelector(".map-layout"), [x, y, width, height] = mapLayoutViewBox, line = (attributes) => layout.appendChild(createSvgElement("line", { class: "snap-guide", "data-editor-only": "true", "pointer-events": "none", stroke: "#d6336c", "stroke-width": width / rect.width, ...attributes }));
   if (across) line({ x1: x + across.at * width, x2: x + across.at * width, y1: y, y2: y + height });
@@ -256,152 +165,304 @@ function snapLayoutPosition(id, position) {
 }
 function clearSnapGuides() { el.mapSvg.querySelectorAll(".snap-guide").forEach((node) => node.remove()); }
 
-function isDesignItem(id) { return state.designItems?.some((item) => item.id === id); }
-function designItemName(id) { const item = state.designItems.find((entry) => entry.id === id); return item ? DESIGN_TYPES[item.type].toLowerCase() : id; }
+// New places for boxes lined up with each other, or with the page when there is only one.
+function alignBoxes(boxes, how) {
+  const sideways = ["left", "center", "right", "across"].includes(how), at = sideways ? "x" : "y", size = sideways ? "width" : "height", alone = boxes.length === 1;
+  const start = alone ? 0 : Math.min(...boxes.map((box) => box[at])), end = alone ? 1 : Math.max(...boxes.map((box) => box[at] + box[size]));
+  if (how === "across" || how === "down") {
+    const ordered = [...boxes].sort((a, b) => a[at] + a[size] / 2 - b[at] - b[size] / 2), gap = (end - start - boxes.reduce((sum, box) => sum + box[size], 0)) / Math.max(1, boxes.length - 1);
+    let next = start;
+    return ordered.map((box) => { const moved = { ...box, [at]: next }; next += box[size] + gap; return moved; });
+  }
+  return boxes.map((box) => ({ ...box, [at]: ["left", "top"].includes(how) ? start : ["right", "bottom"].includes(how) ? end - box[size] : (start + end - box[size]) / 2 }));
+}
+function alignSelection(how) {
+  const boxes = layoutBoxes(selectedLayoutIds());
+  if (!boxes.length || (["across", "down"].includes(how) && boxes.length < 3)) return;
+  for (const { id, x, y } of alignBoxes(boxes, how)) state.layoutPositions[id] = { x, y };
+  renderNavigationLayout(); showSelection();
+}
 
+// Finishes the undo step in progress, so each action can be undone by itself.
+function commitStep() { flushProjectSession(); }
+
+function nextItemId() { return Math.max(0, ...state.designItems.map((item) => Number(item.id.slice(5)))) + 1; }
 function addDesignItem(type, values = {}, position = null) {
-  if (state.designItems.length >= DESIGN_LIMIT) { el.designStatus.textContent = `A map can hold ${DESIGN_LIMIT} items.`; return null; }
-  const id = `item-${Math.max(0, ...state.designItems.map((item) => Number(item.id.slice(5)))) + 1}`;
-  state.designItems.push({ id, type, ...DESIGN_DEFAULTS[type], ...values });
+  if (state.designItems.length >= ITEM_LIMIT) { el.designStatus.textContent = `A map can hold ${ITEM_LIMIT} items.`; return null; }
+  const id = `item-${nextItemId()}`;
+  state.designItems.push({ id, type, ...itemDefaults(type), ...values });
   if (position) state.layoutPositions[id] = position;
-  layoutEditor.selected = id;
+  layoutEditor.selected = id; layoutEditor.also = [];
   return id;
 }
 
-function removeDesignItem(id) {
-  state.designItems = state.designItems.filter((item) => item.id !== id);
-  delete state.layoutPositions[id];
-  layoutEditor.selected = state.designItems.at(-1)?.id || "legend";
+function newItemValues(type) {
+  const ink = state.layoutTextColor, accent = state.designItems.findLast((item) => ["number", "list", "facts", "ring"].includes(item.type))?.color, place = renderedPlace(state.selectedCode) ? state.selectedCode : rankedPlaces()[0]?.code || renderedFeatures[0]?.code || "";
+  if (["text", "line", "scale", "north"].includes(type)) return { color: ink };
+  if (type === "callout") return { place, ...(accent ? { color: accent } : {}) };
+  if (type === "ring" || type === "pictogram") return { place, from: itemPercent({ from: "place", place }) ? "place" : "custom", ...(accent ? { color: accent } : {}) };
+  const source = type === "map" && (compareSources()[0] || "data:population2020");
+  return source ? { source, shared: sharesColors(source) } : accent && type !== "shape" && "color" in ITEM_TYPES[type] ? { color: accent } : {};
+}
+
+function removeSelected() {
+  const gone = selectedItems().filter((item) => !item.locked).map((item) => item.id);
+  if (!gone.length) return;
+  state.designItems = state.designItems.filter((item) => !gone.includes(item.id));
+  for (const id of gone) delete state.layoutPositions[id];
+  layoutEditor.selected = ""; layoutEditor.also = [];
   render(); syncDesignControls(true);
 }
 
-// "frame" is the part of the page the map fills: left, top, right, bottom.
-const DESIGN_LAYOUTS = {
-  infographic: { style: "infographic", font: "montserrat", frame: [0.46, 0.31, 0.97, 0.92], legend: { x: 0.05, y: 0.36 },
-    items: [["number", { source: "total", size: 34 }, { x: 0.05, y: 0.13 }], ["facts", { size: 8 }, { x: 0.05, y: 0.76 }], ["list", { source: "top", size: 8 }, { x: 0.56, y: 0.1 }]] },
-  poster: { style: "poster", font: "bebas", textScale: 1.25, frame: [0.4, 0.31, 0.97, 0.92], legend: { x: 0.05, y: 0.36 },
-    items: [["number", { source: "highest", color: "#f2b632" }, { x: 0.05, y: 0.13 }], ["list", { source: "top", size: 9, color: "#f2b632" }, { x: 0.56, y: 0.08 }]] },
-  social: { style: "sea", width: 1600, height: 1600, font: "montserrat", frame: [0.42, 0.25, 0.97, 0.92], legend: { x: 0.05, y: 0.42 },
-    items: [["number", { source: "highest", size: 30, color: "#0b4f6c" }, { x: 0.05, y: 0.14 }], ["list", { source: "top", count: 3, size: 8, color: "#0b4f6c" }, { x: 0.56, y: 0.04 }]] },
-  report: { style: "report", width: 2400, height: 1800, frame: [0.2, 0.12, 0.63, 0.9], legend: { x: 0.04, y: 0.2 },
-    items: [["list", { source: "top", size: 6.5, color: "#35566b" }, { x: 0.66, y: 0.14 }], ["facts", { size: 7, color: "#e8eef1" }, { x: 0.66, y: 0.56 }]] },
-  compare: { style: "report", width: 2400, height: 1800, frame: [0.52, 0.14, 0.96, 0.9], legend: { x: 0.05, y: 0.7 }, legendColumns: 2, items: [] }
+let copiedItems = [];
+function copySelected() { const at = layoutStarts(selectedLayoutIds()); copiedItems = selectedItems().map((item) => ({ item: { ...item }, at: at[item.id] || { x: 0.1, y: 0.1 } })); return copiedItems.length; }
+function pasteItems() {
+  const added = [], groups = new Map();
+  for (const entry of copiedItems) {
+    const { id, type, group, ...values } = entry.item;
+    entry.at = { x: entry.at.x + 0.03, y: entry.at.y + 0.02 };
+    if (group && !groups.has(group)) groups.set(group, freeGroup(groups.size));
+    const added1 = addDesignItem(type, { ...values, locked: false, group: groups.get(group) || "" }, { ...entry.at });
+    if (added1) added.push(added1);
+  }
+  if (!added.length) return;
+  layoutEditor.selected = added[0]; layoutEditor.also = added.slice(1);
+  render(); showSelection();
+}
+function freeGroup(extra = 0) { return `g${Math.max(0, ...state.designItems.map((item) => Number(item.group.slice(1)) || 0)) + 1 + extra}`; }
+
+// Moves the selected items in the stack by one step, or all the way with ±Infinity.
+function reorderSelected(amount) {
+  const ids = selectedItems().map((item) => item.id), list = state.designItems;
+  if (!ids.length) return;
+  if (!Number.isFinite(amount)) { const moved = list.filter((item) => ids.includes(item.id)), rest = list.filter((item) => !ids.includes(item.id)); state.designItems = amount > 0 ? [...rest, ...moved] : [...moved, ...rest]; }
+  else for (const index of amount > 0 ? [...list.keys()].reverse() : list.keys()) { const other = list[index + amount]; if (other && ids.includes(list[index].id) && !ids.includes(other.id)) [list[index], list[index + amount]] = [other, list[index]]; }
+  renderNavigationLayout(); syncDesignControls(true);
+}
+
+const DESIGN_ACTIONS = {
+  front: () => reorderSelected(Infinity), forward: () => reorderSelected(1), backward: () => reorderSelected(-1), back: () => reorderSelected(-Infinity),
+  duplicate: () => { const kept = copiedItems; if (copySelected()) pasteItems(); copiedItems = kept; }, remove: removeSelected,
+  group: () => { const items = selectedItems(); if (items.length > 1) { const group = freeGroup(); items.forEach((item) => { item.group = group; }); syncDesignControls(true); } },
+  ungroup: () => { selectedItems().forEach((item) => { item.group = ""; }); syncDesignControls(true); },
+  lock: () => { const items = selectedItems(), locked = !items.every((item) => item.locked); items.forEach((item) => { item.locked = locked; }); renderNavigationLayout(); syncDesignControls(true); },
+  fill: () => { for (const item of selectedItems()) if ("height" in item && item.type !== "line") { const [, , width, height] = mapLayoutViewBox; Object.assign(item, { width: 400, height: Math.round(400 * height / width), rotation: 0 }); state.layoutPositions[item.id] = { x: 0, y: 0 }; } renderNavigationLayout(); syncDesignControls(true); }
 };
 
-async function applyDesignLayout(name) {
-  const layout = DESIGN_LAYOUTS[name];
-  if (!layout) return;
-  // A page about numbers needs some: an empty map starts from the 2024 census.
-  if (!state.builtInData && !state.importedRows.length && !Object.keys(state.placeOverrides).length && state.mapMode !== "categories") await showPopulation("perKm2");
-  const compare = name === "compare" ? compareSources() : [];
-  if (name === "compare" && (!compare.length || state.mapMode === "categories")) { el.designStatus.textContent = "Comparing needs numbers for more than one year. Choose population or poverty in Data, or import a file with another number column."; return; }
-  Object.assign(state, JSON.parse(JSON.stringify(STYLE_TEMPLATES[layout.style])), { exportWidth: layout.width || 1600, exportHeight: layout.height || 2000, designItems: [], layoutPositions: { legend: layout.legend }, showLayoutText: true, mapFont: layout.font || "system", layoutTextScale: layout.textScale || 1, legendColumns: layout.legendColumns || 1 });
-  // Circles cannot share the main map's colors, so a comparison shows totals as a rate per area.
-  if (name === "compare" && state.symbol === "bubbles") Object.assign(state, { symbol: "fill", ...(builtInDataset()?.count ? { rate: "perKm2" } : {}) });
-  for (const [type, values, position] of layout.items) addDesignItem(type, values, position);
-  compare.forEach((source, index) => addDesignItem("map", { source, shared: sharesColors(source), width: compare.length > 1 ? 88 : 96 }, { x: compare.length > 1 ? 0.04 + index * 0.25 : 0.12, y: 0.13 }));
-  mapViewBox = null;
-  updatePagePreview(); render();
-  frameMap(layout.frame); syncDesignControls(true);
-  el.designStatus.textContent = "Layout applied. Drag anything to move it. Undo brings the earlier design back.";
-}
-
-function frameMap([left, top, right, bottom]) {
-  const rect = el.mapSvg.getBoundingClientRect();
-  if (!renderedFeatures.length || !(rect.width > 0 && rect.height > 0)) return;
-  const bounds = boundsFromFeatures(renderedFeatures), aspect = rect.width / rect.height, width = Math.max(bounds.width / (right - left), bounds.height * aspect / (bottom - top)), height = width / aspect;
-  mapViewBox = [bounds.minX + bounds.width / 2 - width * (left + right) / 2, bounds.minY + bounds.height / 2 - height * (top + bottom) / 2, width, height];
-  render();
-}
-
-async function readPicture(file) {
+async function readPicture(file, limit = 900) {
   if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 20_000_000) throw new Error("Choose a PNG, JPEG or WebP picture smaller than 20 MB.");
-  const bitmap = await createImageBitmap(file), scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height)), canvas = document.createElement("canvas");
+  const bitmap = await createImageBitmap(file), scale = Math.min(1, limit / Math.max(bitmap.width, bitmap.height)), canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
   canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   const picture = canvas.toDataURL("image/webp", 0.88);
-  if (picture.length > 1_500_000 || !PICTURE_PATTERN.test(picture)) throw new Error("This picture is too detailed. Try a smaller one.");
+  if (picture.length > PICTURE_LIMIT || !PICTURE_PATTERN.test(picture)) throw new Error("This picture is too detailed. Try a smaller one.");
   return { picture, width: 160, height: Math.round(160 * canvas.height / canvas.width) };
 }
 
+// One control for one option. "scope" keeps ids unique between the item editor and the page settings.
+function optionControl(key, rule, scope) {
+  const id = `${scope}-${key}`, label = `<span>${escapeHtml(rule.label)}</span>`, field = (inner, type = "") => `<label class="field${type}" data-field="${key}">${label}${inner}</label>`;
+  const choices = (options) => Object.entries(options).map(([value, name]) => `<option value="${escapeAttr(value)}">${escapeHtml(name)}</option>`).join("");
+  switch (rule.kind) {
+    case "number": return rule.slider ? `<label class="field range-field" data-field="${key}"><span>${escapeHtml(rule.label)} <output></output></span><input id="${id}" data-option="${key}" type="range" min="${rule.min}" max="${rule.max}" step="${rule.step}"></label>` : field(`<input id="${id}" data-option="${key}" type="number" min="${rule.min}" max="${rule.max}" step="${rule.step || "any"}">`);
+    case "text": return field(`<textarea id="${id}" data-option="${key}" rows="2" maxlength="${rule.max}"></textarea>`);
+    case "color": return field(`<input id="${id}" data-option="${key}" type="color">`, " color-field");
+    case "optional": return `<div class="optional-color" data-field="${key}"><label class="toggle"><input id="${id}-on" data-option="${key}" data-switch type="checkbox">${label}</label><input id="${id}" data-option="${key}" type="color" aria-label="${escapeAttr(rule.label)} color"></div>`;
+    case "toggle": return `<label class="toggle" data-field="${key}"><input id="${id}" data-option="${key}" type="checkbox">${label}</label>`;
+    case "choice": return field(`<select id="${id}" data-option="${key}">${choices(rule.options)}</select>`);
+    case "font": return field(`<select id="${id}" data-option="${key}"><option value="">Same as the map</option>${choices(Object.fromEntries(Object.entries(MAP_FONTS).map(([font, { label: name }]) => [font, name])))}</select>`);
+    case "shape": case "icon": return `<div class="field" data-field="${key}">${label}<div class="picture-choices" role="group" aria-label="${escapeAttr(rule.label)}">${Object.entries(rule.kind === "shape" ? SHAPE_NAMES : ICON_NAMES).map(([value, name]) => `<button type="button" data-option="${key}" data-value="${value}" title="${escapeAttr(name)}" aria-label="${escapeAttr(name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${rule.kind === "shape" ? shapePath(value, 24, ["pill", "ribbon", "arrow"].includes(value) ? 12 : value === "rect" ? 18 : 24, 2) : ICONS[value][1]}"/></svg></button>`).join("")}</div></div>`;
+    case "place": return `<div class="field-group" data-field="${key}"><label class="field">${label}<select id="${id}" data-option="${key}"></select></label>${scope === "item" ? '<button type="button" data-pick>Choose on the map</button>' : ""}</div>`;
+    case "source": return field(`<select id="${id}" data-option="${key}"></select>`);
+    case "picture": return `<div class="export-grid" data-field="${key}"><label class="file-upload"><span>${escapeHtml(rule.label)}</span><input type="file" data-picture="${key}" accept="image/png,image/jpeg,image/webp" aria-label="${escapeAttr(rule.label)}"></label><button type="button" data-remove-picture="${key}">Remove picture</button></div>`;
+    default: return "";
+  }
+}
+
+function showOption(root, key, rule, value, force) {
+  const holder = root.querySelector(`[data-field="${key}"]`);
+  if (!holder) return;
+  if (rule.kind === "shape" || rule.kind === "icon") { holder.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.value === value))); return; }
+  if (rule.kind === "picture") { holder.querySelector("[data-remove-picture]").disabled = !value; return; }
+  if (rule.kind === "optional") {
+    const [on, input] = holder.querySelectorAll("input");
+    on.checked = Boolean(value); input.hidden = !value; input.value = value || rule.fallback;
+    return;
+  }
+  const input = holder.querySelector("[data-option]");
+  if (rule.kind === "toggle") input.checked = value;
+  else if (force || document.activeElement !== input) input.value = value;
+  const output = holder.querySelector("output");
+  if (output) output.textContent = formatNumber(Number(value), 2);
+}
+
+// What a control says now, checked by the same rule that checks saved files. Undefined means "not a usable value yet".
+function readOption(node, rule, current) {
+  if (node.dataset.value !== undefined) return cleanOption(rule, node.dataset.value, current);
+  if ("switch" in node.dataset) return node.checked ? rule.fallback : "";
+  if (rule.kind === "toggle") return node.checked;
+  if (rule.kind === "number") return node.value === "" || !Number.isFinite(Number(node.value)) || Number(node.value) < rule.min || Number(node.value) > rule.max ? undefined : Number(node.value);
+  return rule.kind === "source" ? node.value : cleanOption(rule, node.value, current);
+}
+
+function changeItemOption(key, node) {
+  const items = selectedItems(), rule = ITEM_OPTIONS[key];
+  let redraw = false;
+  for (const item of items) {
+    if (!(key in item)) continue;
+    const value = readOption(node, rule, item[key]);
+    if (value === undefined) return;
+    item[key] = value;
+    if (item.type === "map" && (key === "source" || key === "shared")) { redraw = true; if (key === "source") item.shared = sharesColors(value); }
+  }
+  if (key === "font") loadScreenFonts();
+  if (redraw) render(); else renderNavigationLayout();
+  syncDesignControls();
+}
+
+function changePageOption(key, value) {
+  if (value === undefined) return;
+  state.page = { ...state.page, [key]: value };
+  // A new title position only shows once the title is no longer where it was dragged.
+  if (key === "titleAlign") delete state.layoutPositions.title;
+  render();
+}
+
+function bindOptions(root, change) {
+  root.addEventListener("input", (event) => { const { option } = event.target.dataset; if (option) change(option, event.target); });
+  root.addEventListener("click", (event) => { const button = event.target.closest("button[data-value]"); if (button) change(button.dataset.option, button); });
+}
+
+const openParts = new Set(["Content", "Text", "Color"]);
+function buildItemEditor(keys) {
+  const parts = new Map();
+  for (const key of Object.keys(ITEM_OPTIONS)) if (keys.includes(key)) { const { part } = ITEM_OPTIONS[key]; parts.set(part, (parts.get(part) || "") + optionControl(key, ITEM_OPTIONS[key], "item")); }
+  el.designOptions.innerHTML = [...parts].map(([part, controls]) => `<details class="more-options" data-part="${part}"${openParts.has(part) ? " open" : ""}><summary>${part}</summary><div class="disclosure-content">${controls}</div></details>`).join("");
+}
+
+function fillItemLists(item) {
+  const place = el.designOptions.querySelector('select[data-option="place"]'), source = el.designOptions.querySelector('select[data-option="source"]');
+  if (place) {
+    // ponytail: the list stops at 3,000 places; on larger maps the place is picked by clicking.
+    const places = renderedFeatures.length <= 3000 ? [...new Map(renderedFeatures.map((feature) => [feature.code, feature])).values()].sort((a, b) => a.name.localeCompare(b.name)) : [renderedPlace(item.place)].filter(Boolean), listKey = `${places.length}:${places[0]?.code}`;
+    if (place.dataset.key !== listKey) { place.dataset.key = listKey; place.innerHTML = places.map((feature) => `<option value="${escapeAttr(feature.code)}">${escapeHtml(feature.name)}${["region", "province"].includes(feature.level) || !feature.provinceName ? "" : `, ${escapeHtml(feature.provinceName)}`}</option>`).join(""); }
+  }
+  if (source) {
+    const options = item.type === "map" ? sourceOptions().map((id) => [id, sourceLabel(id)]) : Object.entries(item.type === "list" ? LIST_SOURCES : NUMBER_SOURCES), listKey = JSON.stringify(options);
+    if (source.dataset.key !== listKey) { source.dataset.key = listKey; source.innerHTML = options.map(([value, label]) => `<option value="${escapeAttr(value)}">${escapeHtml(label)}</option>`).join(""); }
+  }
+}
+
+function syncDesignControls(force = false) {
+  if (!el.designItemList) return;
+  const items = selectedItems(), item = items.find((entry) => entry.id === layoutEditor.selected) || items[0], several = items.length > 1;
+  // With several items selected, the options they all have change together.
+  const keys = item ? Object.keys(item).filter((key) => Object.hasOwn(ITEM_OPTIONS, key) && items.every((entry) => key in entry) && !(several && (["text", "place", "width", "height", "wrap"].includes(key) || (key === "source" && items.some((entry) => entry.type !== item.type))))) : [];
+  showItemHandles();
+  el.designEditor.hidden = !selectedLayoutIds().length;
+  el.designEditorTitle.textContent = several ? `${items.length} items selected` : item ? designItemName(item.id).replace(/^./, (letter) => letter.toUpperCase()) : ({ legend: "Legend", title: "Title", subtitle: "Subtitle", source: "Source note" })[layoutEditor.selected] || "";
+  el.designEditorNote.textContent = item ? item.locked ? "Locked: unlock it to move or delete it." : "" : "Change how this looks in the Style tab.";
+  const signature = keys.join();
+  if (el.designOptions.dataset.keys !== signature) { el.designOptions.dataset.keys = signature; buildItemEditor(keys); force = true; }
+  if (item) {
+    fillItemLists(item);
+    for (const key of keys) {
+      const rule = ITEM_OPTIONS[key], holder = el.designOptions.querySelector(`[data-field="${key}"]`);
+      holder.hidden = Boolean(rule.when && !rule.when(item));
+      showOption(el.designOptions, key, rule, item[key], force);
+    }
+    const text = el.designOptions.querySelector('textarea[data-option="text"]'), shared = el.designOptions.querySelector('[data-option="shared"]');
+    if (text) text.placeholder = item.type === "text" ? "" : "Automatic heading";
+    if (shared) shared.disabled = state.symbol === "bubbles" || state.mapMode === "categories";
+  }
+  for (const button of el.designEditor.querySelectorAll("[data-action]")) {
+    const { action } = button.dataset;
+    button.hidden = !item || (action === "group" && !several) || (action === "ungroup" && !items.some((entry) => entry.group)) || (action === "fill" && !items.some((entry) => "height" in entry && entry.type !== "line"));
+    if (action === "lock") button.textContent = items.length && items.every((entry) => entry.locked) ? "Unlock" : "Lock";
+  }
+  for (const button of el.designEditor.querySelectorAll("[data-align]")) if (["across", "down"].includes(button.dataset.align)) button.disabled = selectedLayoutIds().length < 3;
+  const chosen = selectedLayoutIds();
+  el.designLayersCount.textContent = state.designItems.length ? ` (${state.designItems.length})` : "";
+  el.designItemList.innerHTML = [...state.designItems].reverse().map((entry) => { const name = `${designItemName(entry.id).replace(/^./, (letter) => letter.toUpperCase())}${entry.text ? `: ${entry.text.slice(0, 24)}` : ""}`; return `<div class="layer-row"><button type="button" data-item="${entry.id}" aria-pressed="${chosen.includes(entry.id)}">${escapeHtml(name)}</button><button type="button" data-hide="${entry.id}" aria-pressed="${entry.hidden}" aria-label="Hide ${escapeAttr(name)}">${entry.hidden ? "Show" : "Hide"}</button><button type="button" data-lock="${entry.id}" aria-pressed="${entry.locked}" aria-label="Lock ${escapeAttr(name)}">${entry.locked ? "Unlock" : "Lock"}</button></div>`; }).join("") || '<p class="note">Nothing added yet.</p>';
+}
+
+function syncPageControls() {
+  if (!el.pageOptionGroups) return;
+  for (const root of el.pageOptionGroups) for (const [key, rule] of Object.entries(PAGE_OPTIONS)) {
+    if (rule.part !== root.dataset.pagePart) continue;
+    root.querySelector(`[data-field="${key}"]`).hidden = Boolean(rule.when && !rule.when(state.page));
+    showOption(root, key, rule, state.page[key], false);
+  }
+  if (document.activeElement !== el.designBackgroundInput) el.designBackgroundInput.value = state.backgroundColor;
+  el.designPageSizeSelect.value = Object.entries(PAGE_SIZES).find(([, [width, height]]) => width === state.exportWidth && height === state.exportHeight)?.[0] || "custom";
+}
+
 function bindDesignControls() {
-  for (const id of ["designStatus", "designEditor", "designTextField", "designTextInput", "designSourceField", "designSourceSelect", "designSizeField", "designSizeInput", "designWidthField", "designWidthInput", "designHeightField", "designHeightInput", "designColorField", "designColorInput", "designItemList", "designPictureInput", "designFontField", "designFontSelect", "designPlaceField", "designPlaceSelect", "designPickButton", "designSharedField", "designSharedInput", "designRotationInput"]) el[id] = document.getElementById(id);
-  document.getElementById("designLayouts").addEventListener("click", (event) => { if (event.target.dataset.layout) applyDesignLayout(event.target.dataset.layout); });
-  document.getElementById("designAdd").addEventListener("click", (event) => { if (event.target.dataset.add && addDesignItem(event.target.dataset.add, newItemValues(event.target.dataset.add))) { render(); syncDesignControls(true); } });
-  el.designFontSelect.innerHTML = `<option value="">Same as the map</option>${Object.entries(MAP_FONTS).map(([id, font]) => `<option value="${id}">${escapeHtml(font.label)}</option>`).join("")}`;
-  const selectedItem = () => state.designItems.find((entry) => entry.id === layoutEditor.selected);
-  el.designRotationInput.addEventListener("input", () => { const item = selectedItem(), turn = Number(el.designRotationInput.value); if (item && el.designRotationInput.value !== "" && Math.abs(turn) <= 180) { item.rotation = Math.round(turn); renderNavigationLayout(); } });
-  el.designSharedInput.addEventListener("change", () => { const item = selectedItem(); if (item) { item.shared = el.designSharedInput.checked; render(); } });
-  el.designPlaceSelect.addEventListener("change", () => { const item = selectedItem(); if (item) { item.place = el.designPlaceSelect.value; renderNavigationLayout(); } });
-  el.designPickButton.addEventListener("click", () => { layoutEditor.picking = layoutEditor.selected; if (window.matchMedia("(max-width: 900px)").matches) closeWorkspacePanel(); syncLayoutControls(); });
-  bindItemHandles();
+  for (const id of ["designStatus", "designEditor", "designEditorTitle", "designEditorNote", "designOptions", "designItemList", "designLayersCount", "designPictureInput", "designBackgroundInput", "designPageSizeSelect"]) el[id] = document.getElementById(id);
+  document.getElementById("designAdd").innerHTML = ["Basics", "Numbers", "Map"].map((set) => `<h3>${set === "Basics" ? "Add" : set}</h3><div class="export-grid">${Object.entries(ITEM_TYPES).filter(([type, entry]) => entry.set === set && type !== "picture").map(([type, { name }]) => `<button type="button" data-add="${type}">${name}</button>`).join("")}${set === "Basics" ? '<label class="file-upload"><span>Picture</span><input id="designPictureInput" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Add a picture"></label>' : ""}</div>`).join("");
+  el.designPictureInput = document.getElementById("designPictureInput");
+  document.getElementById("designAdd").addEventListener("click", (event) => { const { add } = event.target.dataset; if (add) commitStep(); if (add && addDesignItem(add, newItemValues(add))) { render(); syncDesignControls(true); el.designEditor.scrollIntoView?.({ block: "nearest" }); } });
   el.designPictureInput.addEventListener("change", async () => {
     const file = el.designPictureInput.files[0];
     if (!file) return;
-    try { if (addDesignItem("picture", await readPicture(file))) { render(); syncDesignControls(true); } } catch (error) { el.designStatus.textContent = error.message; }
+    try { if (addDesignItem("picture", await readPicture(file))) { render(); syncDesignControls(true); queueProjectSession(); } } catch (error) { el.designStatus.textContent = error.message; }
     el.designPictureInput.value = "";
   });
-  for (const [id, key] of [["designTextInput", "text"], ["designSourceSelect", "source"], ["designSizeInput", "size"], ["designWidthInput", "width"], ["designHeightInput", "height"], ["designColorInput", "color"], ["designFontSelect", "font"]]) el[id].addEventListener("input", () => {
-    const item = state.designItems.find((entry) => entry.id === layoutEditor.selected), value = el[id].value;
-    if (!item) return;
-    if (["size", "width", "height"].includes(key)) { if (!(Number(value) > 0)) return; item[key] = clamp(Number(value), key === "height" ? 1 : 4, key === "size" ? 160 : 1500); } else item[key] = value;
-    if (key === "font") loadScreenFonts();
-    if (item.type === "map" && key === "source") { item.shared = sharesColors(value); render(); } else renderNavigationLayout();
+  bindOptions(el.designOptions, changeItemOption);
+  el.designOptions.addEventListener("toggle", (event) => { const { part } = event.target.dataset; if (part && event.target.isConnected) openParts[event.target.open ? "add" : "delete"](part); }, true);
+  el.designOptions.addEventListener("click", (event) => { if (!("pick" in event.target.dataset)) return; layoutEditor.picking = layoutEditor.selected; if (window.matchMedia("(max-width: 900px)").matches) closeWorkspacePanel(); syncLayoutControls(); });
+  el.designEditor.addEventListener("click", (event) => { const { action, align } = event.target.dataset; if (action || align) commitStep(); if (action) DESIGN_ACTIONS[action](); if (align) alignSelection(align); });
+  el.designItemList.addEventListener("click", (event) => {
+    const { item, hide, lock } = event.target.dataset, entry = state.designItems.find(({ id }) => id === (hide || lock));
+    if (item) { if (event.shiftKey) toggleLayoutSelection(item); else selectLayoutItem(item); }
+    if (!entry) return;
+    if (hide) entry.hidden = !entry.hidden; else entry.locked = !entry.locked;
+    renderNavigationLayout(); syncDesignControls(true);
   });
-  const order = (amount) => {
-    const index = state.designItems.findIndex((item) => item.id === layoutEditor.selected), next = index + amount;
-    if (index < 0 || next < 0 || next >= state.designItems.length) return;
-    [state.designItems[index], state.designItems[next]] = [state.designItems[next], state.designItems[index]];
-    renderNavigationLayout(); syncDesignControls();
-  };
-  document.getElementById("designForwardButton").addEventListener("click", () => order(1));
-  document.getElementById("designBackwardButton").addEventListener("click", () => order(-1));
-  document.getElementById("designRemoveButton").addEventListener("click", () => removeDesignItem(layoutEditor.selected));
-  document.getElementById("designCopyButton").addEventListener("click", () => {
-    const { id, type, ...values } = state.designItems.find((item) => item.id === layoutEditor.selected) || {}, at = state.layoutPositions[id];
-    if (id && addDesignItem(type, values, at ? { x: at.x + 0.03, y: at.y + 0.03 } : null)) { render(); syncDesignControls(true); }
-  });
-  el.designItemList.addEventListener("click", (event) => { if (event.target.dataset.item) selectLayoutItem(event.target.dataset.item); });
-  el.mapSvg.addEventListener("keydown", (event) => { if (layoutEditor.enabled && ["Delete", "Backspace"].includes(event.key) && isDesignItem(layoutEditor.selected)) { event.preventDefault(); removeDesignItem(layoutEditor.selected); queueProjectSession(); } });
+  el.pageOptionGroups = [...document.querySelectorAll("[data-page-part]")];
+  for (const root of el.pageOptionGroups) {
+    root.innerHTML = Object.entries(PAGE_OPTIONS).filter(([, rule]) => rule.part === root.dataset.pagePart).map(([key, rule]) => optionControl(key, rule, "page")).join("");
+    bindOptions(root, (key, node) => changePageOption(key, readOption(node, PAGE_OPTIONS[key], state.page[key])));
+    root.addEventListener("click", (event) => { const { removePicture } = event.target.dataset; if (removePicture) changePageOption(removePicture, ""); });
+    root.addEventListener("change", async (event) => {
+      const { picture } = event.target.dataset, file = event.target.files?.[0];
+      if (!picture || !file) return;
+      try { changePageOption(picture, (await readPicture(file, 1600)).picture); queueProjectSession(); } catch (error) { el.designStatus.textContent = error.message; }
+      event.target.value = "";
+    });
+  }
+  el.designBackgroundInput.addEventListener("input", () => { state.backgroundColor = el.designBackgroundInput.value; state.transparent = false; render(); });
+  el.designPageSizeSelect.innerHTML = `${Object.entries(PAGE_SIZES).map(([id, [width, height, name]]) => `<option value="${id}">${name} · ${width} × ${height}</option>`).join("")}<option value="custom">Custom (set in Export)</option>`;
+  document.getElementById("exportSizeSelect").innerHTML = el.designPageSizeSelect.innerHTML.replace("Custom (set in Export)", "Custom size");
+  el.designPageSizeSelect.addEventListener("change", () => { const size = PAGE_SIZES[el.designPageSizeSelect.value]; if (!size) return; [state.exportWidth, state.exportHeight] = size; updatePagePreview(); render(); });
+  bindItemHandles(); bindDesignKeys(); bindDesignPresets();
+  // Double-clicking an item goes straight to its words.
+  el.mapSvg.addEventListener("dblclick", (event) => { const id = layoutEditor.design && event.target.closest?.("[data-layout-item]")?.getAttribute("data-layout-item"), text = isDesignItem(id) && el.designOptions.querySelector('textarea[data-option="text"]'); if (!text) return; if (!workspaceUi.isOpen) setActivePanel("design"); text.closest("details").open = true; text.focus(); text.select(); });
 }
 
-function newItemValues(type) {
-  if (type === "text") return { color: state.layoutTextColor };
-  if (type === "callout") return { place: renderedPlace(state.selectedCode) ? state.selectedCode : rankedPlaces()[0]?.code || renderedFeatures[0]?.code || "" };
-  const source = type === "map" && (compareSources()[0] || "data:population2020");
-  return source ? { source, shared: sharesColors(source) } : {};
+function bindDesignKeys() {
+  document.addEventListener("keydown", (event) => {
+    if (!layoutEditor.design || event.defaultPrevented || event.altKey || document.querySelector("dialog[open]") || event.target.closest?.("input,textarea,select,[contenteditable]")) return;
+    const key = event.key.toLowerCase(), command = event.ctrlKey || event.metaKey;
+    const work = command ? { c: () => copySelected(), x: () => { if (copySelected()) removeSelected(); }, v: pasteItems, d: DESIGN_ACTIONS.duplicate, g: event.shiftKey ? DESIGN_ACTIONS.ungroup : DESIGN_ACTIONS.group,
+      a: () => { const ids = state.designItems.filter((item) => !item.hidden && !item.locked).map((item) => item.id); layoutEditor.selected = ids[0] || ""; layoutEditor.also = ids.slice(1); showSelection(); } }[key]
+      : { ...Object.fromEntries([["arrowleft", -1, 0], ["arrowright", 1, 0], ["arrowup", 0, -1], ["arrowdown", 0, 1]].map(([name, x, y]) => [name, () => {
+        const starts = layoutStarts(movableIds()), id = Object.keys(starts)[0], amount = event.shiftKey ? 0.05 : 0.005;
+        if (id) moveSelection(id, { x: starts[id].x + x * amount, y: starts[id].y + y * amount }, starts);
+      }])), delete: removeSelected, backspace: removeSelected, "]": DESIGN_ACTIONS.forward, "[": DESIGN_ACTIONS.backward, "}": DESIGN_ACTIONS.front, "{": DESIGN_ACTIONS.back }[key];
+    // Copying words from the page still works as usual.
+    if (!work || (command && key === "c" && String(getSelection())) || (key !== "v" && key !== "a" && !(key.startsWith("arrow") ? movableIds() : selectedItems()).length) || (key === "v" && !copiedItems.length)) return;
+    event.preventDefault(); if (!key.startsWith("arrow")) commitStep(); work(); queueProjectSession();
+  });
 }
 
 function setDesignMode(enabled) {
   if (!el.designItemList || layoutEditor.design === enabled) return;
   layoutEditor.design = layoutEditor.enabled = enabled;
-  layoutEditor.picking = null;
-  if (enabled) { setMapEditingTool("inspect"); hideTooltip(); }
+  layoutEditor.picking = null; layoutEditor.also = [];
+  if (enabled) { setMapEditingTool("inspect"); hideTooltip(); if (!isDesignItem(layoutEditor.selected)) layoutEditor.selected = ""; }
+  else if (!layoutEditor.selected) layoutEditor.selected = "legend";
   renderNavigationLayout(); syncLayoutControls(); syncDesignControls();
-}
-
-function syncDesignControls(force = false) {
-  if (!el.designItemList) return;
-  const item = state.designItems.find((entry) => entry.id === layoutEditor.selected);
-  el.designEditor.hidden = !item;
-  showItemHandles();
-  if (item) for (const [field, input, key] of [["designTextField", "designTextInput", "text"], ["designSourceField", "designSourceSelect", "source"], ["designSizeField", "designSizeInput", "size"], ["designWidthField", "designWidthInput", "width"], ["designHeightField", "designHeightInput", "height"], ["designColorField", "designColorInput", "color"], ["designFontField", "designFontSelect", "font"], ["designPlaceField", "designPlaceSelect", "place"]]) {
-    el[field].hidden = !(key in item);
-    if (key === "place" && item.type === "callout") {
-      // ponytail: the list stops at 3,000 places; on larger maps the place is picked by clicking.
-      const places = renderedFeatures.length <= 3000 ? [...new Map(renderedFeatures.map((feature) => [feature.code, feature])).values()].sort((a, b) => a.name.localeCompare(b.name)) : [renderedPlace(item.place)].filter(Boolean), listKey = `${places.length}:${places[0]?.code}`;
-      if (el[input].dataset.key !== listKey) { el[input].dataset.key = listKey; el[input].innerHTML = places.map((feature) => `<option value="${escapeAttr(feature.code)}">${escapeHtml(feature.name)}${["region", "province"].includes(feature.level) || !feature.provinceName ? "" : `, ${escapeHtml(feature.provinceName)}`}</option>`).join(""); }
-    }
-    if (key === "source" && item.type === "map") el[input].innerHTML = sourceOptions().map((source) => `<option value="${escapeAttr(source)}">${escapeHtml(sourceLabel(source))}</option>`).join("");
-    else if (key === "source") el[input].innerHTML = (item.type === "list" ? [["top", "Highest places"], ["bottom", "Lowest places"]] : [["total", "Total"], ["highest", "Highest place"], ["lowest", "Lowest place"], ["middle", "Middle place"]]).map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
-    if (key in item && (force || document.activeElement !== el[input])) el[input].value = item[key];
-  }
-  if (item) {
-    el.designSharedField.hidden = item.type !== "map"; el.designSharedInput.checked = Boolean(item.shared); el.designSharedInput.disabled = state.symbol === "bubbles" || state.mapMode === "categories";
-    if (force || document.activeElement !== el.designRotationInput) el.designRotationInput.value = item.rotation || 0;
-  }
-  el.designTextInput.placeholder = item && item.type !== "text" ? "Automatic heading" : "";
-  el.designItemList.innerHTML = state.designItems.map((entry) => `<button type="button" data-item="${entry.id}" aria-pressed="${entry === item}">${escapeHtml(DESIGN_TYPES[entry.type])}${entry.text ? `: ${escapeHtml(entry.text.slice(0, 24))}` : ""}</button>`).join("");
 }
 
 function bindLookControls() {
@@ -438,7 +499,7 @@ function syncLookControls(features) {
     const circles = joinForSource(state.bubbleData);
     el.bubbleDataStatus.textContent = circles && features.some((feature) => circles.valueByCode.get(feature.code) > 0) ? "Larger circle, larger number. Colors still show the main statistic." : statisticsRequest ? "Loading…" : "These numbers are not available at this map level. Choose others or change the map level.";
   }
-  syncDesignControls();
+  syncPageControls(); syncDesignControls();
 }
 
 // The quickest way to the map local staff ask for most: one city or town, by barangay.

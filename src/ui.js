@@ -5,17 +5,6 @@ const workspaceUi = {
   drafts: new Map(), isOpen: false, returnFocus: null, focusMap: false, pagePreview: false,
   activeCategoryId: "group-1", categoryPaint: false
 };
-// Each style sets looks only; data, places and text stay as they are.
-const PLAIN_STYLE = { palette: "density", customColors: [], borderColor: "#ffffff", borderWidth: 0.45, missingColor: "#d8ded7", backgroundColor: "#ffffff", transparent: false,
-  layoutTextColor: "#20231f", legendTextColor: "#20231f", legendBackgroundColor: "#ffffff", legendBackgroundOpacity: 0.92, landShadow: false, layoutTextScale: 1, legendScale: 1, exportWidth: 1600, exportHeight: 2000 };
-const STYLE_TEMPLATES = {
-  report: PLAIN_STYLE,
-  slides: { ...PLAIN_STYLE, palette: "cividis", layoutTextScale: 1.4, legendScale: 1.4, exportWidth: 2400, exportHeight: 1800 },
-  poster: { ...PLAIN_STYLE, palette: "bay", borderColor: "#1b1d21", borderWidth: 0.3, missingColor: "#4a4e55", backgroundColor: "#24262b", layoutTextColor: "#f4f1ea", legendTextColor: "#f4f1ea", legendBackgroundColor: "#24262b", legendBackgroundOpacity: 0 },
-  sea: { ...PLAIN_STYLE, palette: "density", borderColor: "#5d6f78", borderWidth: 0.4, missingColor: "#f3f1e7", backgroundColor: "#d6e9f2", legendBackgroundOpacity: 0.6, landShadow: true },
-  infographic: { ...PLAIN_STYLE, palette: "emerald", missingColor: "#cfd8d4", backgroundColor: "#eef0ee", layoutTextColor: "#1d4f46", legendTextColor: "#1d4f46", legendBackgroundOpacity: 0, landShadow: true },
-  print: { ...PLAIN_STYLE, palette: "monoInk", borderColor: "#404740", borderWidth: 0.6, missingColor: "#ffffff", layoutTextColor: "#000000", legendTextColor: "#000000" }
-};
 const workspaceBackgroundInert = new Map();
 let customizationScale = null;
 let areaOptionsIndex = null;
@@ -130,6 +119,7 @@ function bindWorkspaceEvents() {
   document.getElementById("closeStartButton").addEventListener("click", () => { workspaceUi.startDismissed = true; el.startChoices.hidden = true; el.fitMapButton.focus(); });
   el.styleTemplateSelect.addEventListener("change", () => {
     Object.assign(state, JSON.parse(JSON.stringify(STYLE_TEMPLATES[el.styleTemplateSelect.value] || {})));
+    if (typeof updatePagePreview === "function") updatePagePreview();
     el.styleTemplateSelect.value = "";
     render();
   });
@@ -176,8 +166,7 @@ function bindWorkspaceEvents() {
   el.downloadMapButton.addEventListener("click", () => typeof downloadCurrentMap === "function" ? downloadCurrentMap() : el.exportFormatSelect.value === "svg" ? exportSvg() : exportPng());
   el.exportFormatSelect.addEventListener("change", () => { el.downloadMapButton.textContent = `Download ${el.exportFormatSelect.value === "html" ? "web page" : el.exportFormatSelect.value.toUpperCase()}`; });
   el.exportSizeSelect.addEventListener("change", () => {
-    const sizes = { square: [1600, 1600], portrait: [1600, 2000], report: [2400, 1800] };
-    const size = sizes[el.exportSizeSelect.value];
+    const size = PAGE_SIZES[el.exportSizeSelect.value];
     if (size) [state.exportWidth, state.exportHeight] = size;
     el.customExportSize.hidden = Boolean(size);
     el.exportWidthInput.value = state.exportWidth;
@@ -530,8 +519,7 @@ function renderWorkspace(join, features) {
   el.rateField.hidden = state.mapMode === "categories";
   el.labelSizeField.hidden = state.labelMode === "none";
   el.legendDetails.hidden = !state.showMapLegend;
-  const sizes = { "1600x1600": "square", "1600x2000": "portrait", "2400x1800": "report" };
-  const size = sizes[`${state.exportWidth}x${state.exportHeight}`] || "custom";
+  const size = Object.entries(PAGE_SIZES).find(([, [width, height]]) => width === state.exportWidth && height === state.exportHeight)?.[0] || "custom";
   if (el.exportSizeSelect.value !== "custom" || size === "custom") el.exportSizeSelect.value = size;
   el.customExportSize.hidden = el.exportSizeSelect.value !== "custom";
   el.widerAreaButton.hidden = state.scopeId === "PH";

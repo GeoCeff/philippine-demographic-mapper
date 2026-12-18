@@ -12,7 +12,9 @@ Make Philippine maps from your own numbers or the built-in 2024 census: shaded m
 
 | Task | Tools |
 |---|---|
-| Design a page | Starter layouts (infographic, poster, social post, report figure, compare years); text, shapes, pictures, callouts, small comparison maps and data-driven numbers, lists and facts; resize, turn and snap; 3D view; four map fonts |
+| Design a page | A page editor with 15 kinds of items: text, 16 shapes, 33 icons, arrows, pictures, big numbers, top places, fact boxes, percentage rings, picture and column charts, callouts, small maps, scale bars and north arrows. Gradients, outlines, shadows, cropping and opacity; select several, line up, group, lock, layers and keyboard shortcuts |
+| Start from a preset | 10 page layouts, 14 map styles, 12 color themes, 9 page sizes and your own saved designs |
+| Style the map | Page gradients, patterns, pictures and frames; coast outline, glow or ripples; dashed borders; latitude and longitude lines; title, label and legend styling; 12 fonts; 3D view |
 | Add more to a map | PSA 2020 population, population change and 2018–2023 poverty; a second statistic as circles; points from a CSV with coordinates |
 | Explore places | Region, province/independent city, city/municipality and barangay layers; national or focused scopes; place/code search and child-map navigation |
 | Start quickly | Built-in 2024 census population and density at every level; rates per 1,000 people or per square kilometer from your own totals |

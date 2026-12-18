@@ -94,7 +94,7 @@ const document = {
   createElementNS: (_namespace, tag) => element(tag)
 };
 const context = vm.createContext({ document, window: { matchMedia: () => media }, console, Intl, Map, Set, Number, String, Math, URL, Blob, Image: function Image() {} });
-for (const file of ["data", "state", "utils", "boundary-detail", "boundary-loader", "csv", "matching", "classification", "render-utils", "export", "map-editing", "ui", "app"]) {
+for (const file of ["data", "state", "utils", "boundary-detail", "boundary-loader", "csv", "matching", "classification", "render-utils", "export", "map-editing", "design-presets", "ui", "app"]) {
   vm.runInContext(await readFile("src/" + file + ".js", "utf8"), context, { filename: "src/" + file + ".js" });
 }
 const { state, el, workspaceUi } = vm.runInContext("({ state, el, workspaceUi })", context);

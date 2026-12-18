@@ -36,6 +36,9 @@
     <script src="src/statistics.js" defer></script>
     <script src="src/map-3d.js" defer></script>
     <script src="src/map-points.js" defer></script>
+    <script src="src/design-options.js" defer></script>
+    <script src="src/design-draw.js" defer></script>
+    <script src="src/design-presets.js" defer></script>
     <script src="src/design.js" defer></script>
     <script src="src/interactive-export.js" defer></script>
     <script src="src/ui.js" defer></script>
@@ -222,7 +225,7 @@
 
             <section id="panel-appearance" class="task-panel" role="tabpanel" aria-labelledby="tab-appearance" tabindex="0" hidden>
               <label class="field"><span>Map colors</span><select id="mapModeSelect"><option value="statistics">Statistics</option><option value="categories">Categories · color places by hand</option></select></label>
-              <label class="field"><span>Apply a style</span><select id="styleTemplateSelect"><option value="">Choose a style…</option><option value="report">Report</option><option value="poster">Dark poster</option><option value="sea">Blue sea</option><option value="infographic">Green infographic</option><option value="slides">Slides · larger text</option><option value="print">Black-and-white print</option></select></label>
+              <label class="field"><span>Apply a style</span><select id="styleTemplateSelect"></select></label>
               <label class="field"><span>View</span><select id="view3dSelect"><option value="flat">Flat</option><option value="raised">3D · raised map</option><option value="value">3D · height shows the number</option></select></label>
               <div id="view3dOptions" class="field-group" hidden>
                 <label class="field range-field"><span>Turn</span><input id="view3dTurnInput" type="range" min="-60" max="60" value="-22"></label>
@@ -268,6 +271,7 @@
                   <label class="field"><span>Legend title</span><input id="legendTitleInput" type="text" maxlength="160" placeholder="Use statistic name"></label>
                   <p class="note">Leave the title or a group label blank to use its automatic text. Editing a label does not change the numbers or color breaks.</p>
                   <label class="field range-field"><span>Legend size <output id="legendScaleOutput" for="legendScaleInput">1.0×</output></span><input id="legendScaleInput" type="range" min="0.6" max="2" step="0.1" value="1"></label>
+                  <div class="field-group" data-page-part="Legend"></div>
                   <label class="field"><span>Legend columns</span><input id="legendColumnsInput" type="number" min="1" max="4" step="1" value="1"></label>
                   <p class="note">Columns reduce automatically when the map is narrow. Category order follows Move category up/down.</p>
                   <label class="field color-field"><span>Legend text color</span><input id="legendTextColorInput" type="color" value="#20231f"></label>
@@ -285,6 +289,8 @@
                   </details>
                 </div>
               </details>
+              <details class="more-options"><summary>Land and sea</summary><div class="disclosure-content"><p class="note">Shadow and coast effects show on flat maps with up to 3,000 places.</p><div class="field-group" data-page-part="Land and sea"></div></div></details>
+              <details class="more-options"><summary>Title and label style</summary><div class="disclosure-content"><div class="field-group" data-page-part="Title and labels"></div></div></details>
               <details class="more-options">
                 <summary>Map text and layout</summary>
                 <div class="disclosure-content">
@@ -357,25 +363,27 @@
             </section>
 
             <section id="panel-design" class="task-panel" role="tabpanel" aria-labelledby="tab-design" tabindex="0" hidden>
-              <p class="note">Drag items on the page. Use the handles to resize or turn the selected one; arrow keys move it. Numbers update when your data changes.</p>
-              <div id="designLayouts" class="field-group"><h3>Start from a layout</h3><div class="export-grid"><button type="button" data-layout="infographic">Infographic</button><button type="button" data-layout="poster">Dark poster</button><button type="button" data-layout="social">Social post</button><button type="button" data-layout="report">Report figure</button><button type="button" data-layout="compare">Compare years</button></div></div>
-              <div id="designAdd" class="field-group"><h3>Add</h3><div class="export-grid"><button type="button" data-add="text">Text</button><button type="button" data-add="number">Big number</button><button type="button" data-add="list">Top places</button><button type="button" data-add="facts">Fact box</button><button type="button" data-add="box">Rectangle</button><button type="button" data-add="circle">Circle</button><button type="button" data-add="line">Line</button><button type="button" data-add="callout">Callout</button><button type="button" data-add="map">Small map</button><label class="file-upload"><span>Picture</span><input id="designPictureInput" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Add a picture"></label></div></div>
-              <p id="designStatus" class="note" role="status"></p>
-              <div id="designEditor" class="field-group" hidden><h3>Selected item</h3>
-                <label id="designTextField" class="field"><span>Text</span><textarea id="designTextInput" rows="2" maxlength="1000"></textarea></label><label id="designSourceField" class="field"><span>Shows</span><select id="designSourceSelect"></select></label><label id="designSharedField" class="toggle"><input id="designSharedInput" type="checkbox"><span>Use the main map's colors</span></label><div id="designPlaceField" class="field-group"><label class="field"><span>Points to</span><select id="designPlaceSelect"></select></label><button id="designPickButton" type="button">Choose on the map</button></div><label id="designFontField" class="field"><span>Font</span><select id="designFontSelect"></select></label><label id="designSizeField" class="field"><span>Text size</span><input id="designSizeInput" type="number" min="6" max="160"></label>
-                <div class="export-grid"><label id="designWidthField" class="field"><span>Width</span><input id="designWidthInput" type="number" min="4" max="1500"></label><label id="designHeightField" class="field"><span>Height</span><input id="designHeightInput" type="number" min="1" max="1500"></label></div>
-                <label class="field"><span>Rotation in degrees</span><input id="designRotationInput" type="number" min="-180" max="180" step="5"></label>
-                <label id="designColorField" class="field color-field"><span>Color</span><input id="designColorInput" type="color"></label>
-                <div class="export-grid"><button id="designForwardButton" type="button">Bring forward</button><button id="designBackwardButton" type="button">Send backward</button><button id="designCopyButton" type="button">Duplicate</button><button id="designRemoveButton" type="button">Delete</button></div>
+              <div id="designEditor" class="field-group" hidden>
+                <h3 id="designEditorTitle">Selected item</h3><p id="designEditorNote" class="note"></p>
+                <div class="tool-row" role="group" aria-label="Line up"><button type="button" data-align="left">Left</button><button type="button" data-align="center">Center</button><button type="button" data-align="right">Right</button><button type="button" data-align="across">Space across</button><button type="button" data-align="top">Top</button><button type="button" data-align="middle">Middle</button><button type="button" data-align="bottom">Bottom</button><button type="button" data-align="down">Space down</button></div>
+                <div class="tool-row" role="group" aria-label="Arrange"><button type="button" data-action="front">To front</button><button type="button" data-action="forward">Forward</button><button type="button" data-action="backward">Backward</button><button type="button" data-action="back">To back</button><button type="button" data-action="duplicate">Duplicate</button><button type="button" data-action="lock">Lock</button><button type="button" data-action="fill">Fill page</button><button type="button" data-action="group">Group</button><button type="button" data-action="ungroup">Ungroup</button><button type="button" data-action="remove">Delete</button></div>
+                <div id="designOptions"></div>
               </div>
-              <div id="designItemList" class="stacked-actions" aria-label="Items on the page"></div>
+              <p id="designStatus" class="note" role="status"></p>
+              <div id="designAdd" class="field-group"></div>
+              <details open class="more-options"><summary>Start from a layout</summary><div class="disclosure-content"><p class="note">A layout replaces the items on the page. Your numbers stay.</p><div id="designLayouts" class="export-grid"></div></div></details>
+              <details class="more-options"><summary>Color themes</summary><div class="disclosure-content"><p class="note">Recolors the map, page and every item.</p><div id="designThemes" class="export-grid theme-choices"></div></div></details>
+              <details class="more-options"><summary>Page</summary><div class="disclosure-content"><label class="field"><span>Page size</span><select id="designPageSizeSelect"></select></label><label class="field color-field"><span>Background</span><input id="designBackgroundInput" type="color"></label><div class="field-group" data-page-part="Page"></div></div></details>
+              <details class="more-options"><summary>Layers<span id="designLayersCount"></span></summary><div class="disclosure-content"><p class="note">The top row is in front.</p><div id="designItemList" class="stacked-actions" aria-label="Items on the page"></div></div></details>
+              <details class="more-options"><summary>My designs</summary><div class="disclosure-content"><label class="field"><span>Name</span><input id="savedDesignInput" type="text" maxlength="80" placeholder="e.g. Office report"></label><button id="saveDesignButton" type="button">Save this design</button><p id="savedDesignStatus" class="note" role="status">Keeps the look of this page in this browser, ready for other maps.</p><div id="savedDesignList" class="stacked-actions"></div></div></details>
+              <details class="more-options"><summary>Tips and shortcuts</summary><div class="disclosure-content"><ul class="note shortcut-list"><li>Drag to move. Handles resize and turn; Shift keeps the shape.</li><li>Shift and click selects several items.</li><li>Arrow keys move; Shift moves farther. Alt turns off snapping.</li><li>Double-click an item to edit its words.</li><li>Ctrl+C, X, V copy, cut and paste. Ctrl+D duplicates. Ctrl+A selects all.</li><li>Ctrl+G groups; Ctrl+Shift+G ungroups. [ and ] move back and forward.</li></ul></div></details>
             </section>
 
             <section id="panel-export" class="task-panel" role="tabpanel" aria-labelledby="tab-export" tabindex="0" hidden>
               <p class="note">Pan and zoom to frame your map.</p>
               <label class="toggle"><input id="pagePreviewInput" type="checkbox"><span>Preview export page</span></label>
               <label class="field"><span>Format</span><select id="exportFormatSelect"><option value="png">PNG image</option><option value="jpeg">JPEG image · solid background</option><option value="svg">SVG vector image</option><option value="html">Interactive web page</option></select></label>
-              <label class="field"><span>Size</span><select id="exportSizeSelect"><option value="square">Square · 1600 × 1600</option><option value="portrait" selected>Portrait · 1600 × 2000</option><option value="report">Report · 2400 × 1800</option><option value="custom">Custom size</option></select></label>
+              <label class="field"><span>Size</span><select id="exportSizeSelect"></select></label>
               <div id="customExportSize" class="export-grid" hidden>
                 <label class="field"><span>Width in pixels</span><input id="exportWidthInput" type="number" min="640" max="5000" step="10" value="1600"></label>
                 <label class="field"><span>Height in pixels</span><input id="exportHeightInput" type="number" min="640" max="5000" step="10" value="2000"></label>

@@ -17,7 +17,7 @@ function recoveryStore(action, value, key = "recovery") {
       const transaction = db.transaction("projects", ["get", "list"].includes(action) ? "readonly" : "readwrite");
       const store = transaction.objectStore("projects");
       const found = [];
-      const operation = action === "get" ? store.get(key) : action === "put" ? store.put(value, key) : action === "list" ? store.openCursor(IDBKeyRange.bound("map:", "map:\uffff")) : store.delete(key);
+      const operation = action === "get" ? store.get(key) : action === "put" ? store.put(value, key) : action === "list" ? store.openCursor(IDBKeyRange.bound(value || "map:", `${value || "map:"}\uffff`)) : store.delete(key);
       if (action === "list") operation.onsuccess = () => { const cursor = operation.result; if (cursor) { found.push({ key: cursor.key, value: cursor.value }); cursor.continue(); } };
       transaction.oncomplete = () => { db.close(); resolve(action === "list" ? found : operation.result); };
       transaction.onerror = transaction.onabort = () => { db.close(); reject(transaction.error || new Error("Could not save local recovery.")); };
