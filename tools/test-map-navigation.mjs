@@ -324,7 +324,7 @@ try {
   };
   function tooltipInsideCanvas() {
     const stage = el.mapStage.getBoundingClientRect(), canvas = el.mapSvg.getBoundingClientRect(), tooltip = el.mapTooltip.getBoundingClientRect();
-    const left = stage.left + parseFloat(el.mapTooltip.style.left), top = stage.top + parseFloat(el.mapTooltip.style.top);
+    const left = stage.left + parseFloat(el.mapTooltip.style.translate), top = stage.top + parseFloat(el.mapTooltip.style.translate.split(" ")[1]);
     assert(left >= canvas.left + 8 && top >= canvas.top + 8, "tooltip must respect the SVG canvas's upper and left edges inside its larger stage");
     assert(left + tooltip.width <= canvas.right - 8 && top + tooltip.height <= canvas.bottom - 8,
       "tooltip must remain inside the SVG canvas's lower and right edges");
@@ -332,10 +332,12 @@ try {
   join.importedRowByCode.set(features[0].code, { value: "10", label: "Hover CSV annotation" });
   emit(el.mapSvg, "pointermove", { target: resizedGeography, clientX: viewport.left + viewport.width - 1, clientY: viewport.top + viewport.height - 1 });
   assert.equal(el.mapTooltip.hidden, false);
-  assert(el.mapTooltip.innerHTML.includes(context.placeDetailsMarkup(features[0], 10, join)), "actual pointer hover must use the rendered join's shared place details");
-  assert.match(el.mapTooltip.innerHTML, /Imported column: value/); assert.match(el.mapTooltip.innerHTML, /Hover CSV annotation/);
+  assert(el.mapTooltip.innerHTML.includes(context.placeSummaryMarkup(features[0], 10, join)), "actual pointer hover must use the rendered join's short place summary");
+  assert.match(el.mapTooltip.innerHTML, /<strong>10<\/strong>/); assert.match(el.mapTooltip.innerHTML, /Hover CSV annotation/);
+  assert.doesNotMatch(el.mapTooltip.innerHTML, /PSGC code|Source identifier|Imported column/, "hover must leave codes and sources to the place panel");
+  assert.equal(el.mapSvg.querySelectorAll(".map-hover").length, 1, "hover must outline exactly one place");
   tooltipInsideCanvas();
-  assert(el.mapStage.getBoundingClientRect().left + parseFloat(el.mapTooltip.style.left) + desiredTooltip.width < viewport.left + viewport.width - 1,
+  assert(el.mapStage.getBoundingClientRect().left + parseFloat(el.mapTooltip.style.translate) + desiredTooltip.width < viewport.left + viewport.width - 1,
     "right-edge tooltip must flip to the left of the pointer");
   context.showTooltip({ clientX: viewport.left - 100, clientY: viewport.top - 100 }, features[0], 0, join);
   tooltipInsideCanvas();
@@ -346,6 +348,8 @@ try {
   assert.equal(el.mapTooltip.style.maxHeight, "164px", "long details must be height-limited on a short canvas");
   emit(el.mapSvg, "pointerleave", { pointerId: 40 });
   assert.equal(el.mapTooltip.hidden, true);
+  assert.equal(el.mapSvg.querySelectorAll(".map-hover").length, 0, "leaving the map must remove the hover outline");
+  assert.match(context.placeSummaryMarkup({ ...features[0], name: "<b>x</b>" }, NaN, join), /&lt;b&gt;x[\s\S]*No statistic/);
   context.showTooltip({ clientX: viewport.left + 100, clientY: viewport.top + 80 }, features[0], 10, join);
   context.renderMap(features, join);
   assert.equal(el.mapTooltip.hidden, true, "redrawing a map must hide stale details from the previous render");
@@ -692,6 +696,23 @@ for (const path of batches()) assert(fullBatchColors.has(path.getAttribute("fill
 context.serializeMapSvg();
 assert.equal(batchCount(serializedTree), batchCount(), "zoomed export must preserve the currently previewed geometry batches");
 assert(serializedTree.querySelectorAll(".map-batch").every((path) => path.getAttribute("fill-rule") === "nonzero"), "zoomed export must retain nonzero winding for every batch");
+{
+  context.updateMapViewport([120, 120, 24, 14.4]);
+  const geography = el.mapSvg.querySelector(".map-geography"), painted = el.mapSvg.getAttribute("viewBox"), before = context.mapPointFromClient(300, 200);
+  emit(el.mapSvg, "pointerdown", { pointerId: 90, clientX: 300, clientY: 200 });
+  emit(el.mapSvg, "pointermove", { pointerId: 90, clientX: 340, clientY: 220 });
+  assert.equal(el.mapSvg.getAttribute("viewBox"), painted, "dragging a large map must not repaint it on every move");
+  assert.match(geography.style.transform, /translate\(.+\) scale\(1\)/);
+  const during = context.mapPointFromClient(340, 220);
+  near(during.x, before.x, "the dragged point must stay under the pointer"); near(during.y, before.y, "the dragged point must stay under the pointer");
+  emit(el.mapSvg, "pointerup", { pointerId: 90, clientX: 340, clientY: 220, buttons: 0 });
+  assert.equal(el.mapSvg.getAttribute("viewBox"), box().join(" "), "finishing a drag must repaint at the final camera");
+  assert.equal(geography.style.transform, ""); assert.equal(geography.getAttribute("clip-path"), "url(#map-viewport-clip)");
+  near(context.mapPointFromClient(340, 220).x, before.x, "settling must not move the map");
+  context.zoomMap(0.5); context.serializeMapSvg();
+  assert.equal(geography.style.transform, "", "an export during a zoom must use the settled camera");
+  emit(el.mapSvg, "click", { clientX: 340, clientY: 220 });
+}
 console.log("Large-map integration passed: bounded color batches, geometry counts, holes, indexed hover/click, selected overlays, overscan culling, stable legends, and SVG export winding");
 
 context.DecompressionStream = DecompressionStream;

@@ -177,7 +177,7 @@ function buildJoin() {
     }
   }
   const rawValueByCode = new Map(valueByCode);
-  if (state.rate !== "none" && !state.comparison?.enabled && state.mapMode !== "categories") {
+  if (state.rate !== "none" && !state.comparison?.enabled) {
     for (const [code, value] of rawValueByCode) {
       const feature = byCode.get(code), divisor = state.rate === "per1000" ? feature.population / 1000 : feature.areaKm2;
       if (divisor > 0) valueByCode.set(code, value / divisor); else valueByCode.delete(code);

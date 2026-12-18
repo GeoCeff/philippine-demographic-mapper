@@ -101,6 +101,7 @@ function exportSvg() {
 }
 
 function serializeMapSvg() {
+  if (typeof settleMapViewport === "function") settleMapViewport();
   const exportSvg = el.mapSvg.cloneNode(true);
   exportSvg.removeAttribute("style");
   exportSvg.removeAttribute("data-paint");

@@ -4,6 +4,15 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### Quieter hover and denser editor
+
+- Make dragging, wheel zoom and pinch smooth on large maps: the painted map moves as one layer and is redrawn sharply when the gesture ends. Zooming out no longer rebuilds shapes that are already drawn.
+- Replace the large hover card with a small one showing the place, where it is, its value and its legend color. It waits briefly, fades, and outlines the place. Codes, sources and editing stay one click away in the place panel.
+- Match dropdown lists to the light and dark themes in browsers that support styled selects (current Chrome and Edge); others keep their standard list.
+- Simplify the layout: one top bar with undo/redo, a File menu and Export; one toolbar and one status line around an edge-to-edge map; a side panel that starts at its tabs. Less-used settings sit in collapsed sections and help text is shorter.
+- Fix totals being labeled as rates in Categories mode.
+- Fix the crowded tablet header, misaligned phone title, and the keyboard covering place details on phones. Say when an edited number is a total that the map shows as a rate.
+
 ### 2026 places and 2024 census
 
 - Move to PSA's place list of 30 September 2026: the Negros Island Region, Sulu in Region IX and the eight Special Geographic Area towns now match official files. Shapes are 2023 NAMRIA/PSA data with later changes applied by an independent project. Four new barangays still have no published shape.

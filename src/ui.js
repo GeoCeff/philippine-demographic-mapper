@@ -106,7 +106,7 @@ function syncCategoryControls(features) {
   if (!active || !categories) workspaceUi.categoryPaint = false;
   setCategoryPaint(workspaceUi.categoryPaint);
   const assigned = new Set(features.filter((feature) => categoryForPlace(feature.code)).map((feature) => feature.code)).size;
-  el.categoryStatus.textContent = `${assigned.toLocaleString()} places assigned in this area. ${workspaceUi.categoryPaint ? `Painting with ${active.name}. Escape stops painting.` : "Painting off · click a place to inspect it."}`;
+  el.categoryStatus.textContent = `${assigned.toLocaleString()} ${assigned === 1 ? "place" : "places"} assigned in this area. ${workspaceUi.categoryPaint ? `Painting with ${active.name}. Escape stops painting.` : "Painting off · click a place to inspect it."}`;
   for (const option of el.labelModeSelect.querySelectorAll("option")) {
     if (option.value === "value") option.textContent = categories ? "Categories" : "Statistics";
     if (option.value === "both") option.textContent = categories ? "Names and categories" : "Names and statistics";
@@ -136,7 +136,7 @@ function bindWorkspaceEvents() {
   if (typeof bindProjectSession === "function") bindProjectSession();
 
   document.querySelectorAll("[data-panel], [data-open-panel]").forEach((button) => {
-    button.addEventListener("click", () => setActivePanel(button.dataset.panel || button.dataset.openPanel, { focus: true }));
+    button.addEventListener("click", () => setActivePanel(button.dataset.panel || button.dataset.openPanel, { focus: !button.dataset.panel }));
   });
   el.taskTabs.addEventListener("keydown", (event) => {
     if (document.querySelector?.("dialog[open]")) return;
@@ -187,6 +187,8 @@ function bindWorkspaceEvents() {
   });
   document.addEventListener("keydown", (event) => {
     if (document.querySelector?.("dialog[open]")) return;
+    // An open styled dropdown handles its own keys; older browsers never deliver them here.
+    if (window.CSS?.supports?.("selector(:open)") && document.querySelector("select:open")) return;
     if (el.boundaryDialog.open || el.replaceDataDialog.open || el.recoveryDialog?.open || el.newProjectDialog?.open) return;
     if (event.key === "Escape" && (workspaceUi.categoryPaint || (typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect"))) { event.preventDefault(); if (typeof setMapEditingTool === "function") setMapEditingTool("inspect"); else setCategoryPaint(false); render(); return; }
     if (event.key === "Escape" && layoutEditor.enabled) { event.preventDefault(); setLayoutEditMode(false); return; }
@@ -392,7 +394,8 @@ function showPlaceEditor() {
   workspaceUi.isOpen = true;
   updateWorkspacePanel();
   // Keep map selection usable by keyboard; move focus out of the SVG before it is redrawn.
-  el.selectedPlaceValue.focus();
+  // On small screens, focusing the field would open the on-screen keyboard over the details.
+  (window.matchMedia("(max-width: 900px)").matches ? el.backToControlsButton : el.selectedPlaceValue).focus();
 }
 
 function closeWorkspacePanel() {

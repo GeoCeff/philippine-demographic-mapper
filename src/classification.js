@@ -16,8 +16,18 @@ function categoryForPlace(code) {
   return state.categoryGroups.find((group) => group.id === state.placeCategories[code]) || null;
 }
 
-function buildScale(features, valueByCode) {
+// One render asks for the same scale several times; sorting 42,000 values once is enough.
+const sortedScaleValues = new WeakMap();
+function sortedValuesFor(features, valueByCode) {
+  const cached = sortedScaleValues.get(valueByCode);
+  if (cached?.features === features && cached.size === valueByCode.size) return cached.values;
   const values = [...new Set(features.map((feature) => feature.code))].map((code) => valueByCode.get(code)).filter(Number.isFinite).sort((a, b) => a - b);
+  sortedScaleValues.set(valueByCode, { features, size: valueByCode.size, values });
+  return values;
+}
+
+function buildScale(features, valueByCode) {
+  const values = sortedValuesFor(features, valueByCode);
   const palette = PALETTES[state.palette] || PALETTES.bay;
   const customThresholds = parseThresholds(state.customThresholds);
   const singleValue = values.length && values[0] === values[values.length - 1] && !(state.classification === "custom" && customThresholds.length);

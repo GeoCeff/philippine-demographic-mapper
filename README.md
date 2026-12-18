@@ -50,7 +50,7 @@ The first build downloads about 200 MB of pinned sources, writes about 90 MB of 
 ## Make a map
 
 1. **Places:** choose an Area and Map level. Search by name or PSGC code; ambiguous names need a specific code. The province layer includes independent cities so their areas are represented.
-2. **Data:** download a template or import CSV/XLSX. Choose the worksheet, matching method, columns and import mode. Review matches, exclusions and statistics before **Apply reviewed import**. The existing map stays intact until Apply. **Show 2024 population density** fills the map without a file.
+2. **Data:** download a template or import CSV/XLSX. Choose the worksheet, matching method, columns and import mode. Review matches, exclusions and statistics before **Apply reviewed import**. The existing map stays intact until Apply. **2024 density** fills the map without a file.
 3. **Edit:** click a place, or focus a boundary and press Enter. Apply a value/custom label; a blank value explicitly clears the statistic, and zero remains valid. Manual values take precedence in ordinary Statistics mode. The linked Data table supports searchable, paged edits and map selection.
 4. **Appearance:** choose colors, classification, labels and border styles. Use **Select, hide or isolate places** for bulk edits and visibility. The tool picker above the map switches between inspecting, painting and selecting. Customize the legend, callouts or inset, then use **Map text and layout** for the title, subtitle and source. **Arrange map** moves layout elements; arrow keys nudge, Shift moves farther and Escape finishes.
 5. **Export:** the map switches to the shape of your page; frame it using pan/zoom, choose PNG/JPEG/SVG and dimensions, then download. Print opens the browser's native dialog; choose Save as PDF there. Editor selection outlines and layout handles are removed from output.
@@ -96,7 +96,7 @@ Custom image dimensions range from 640 to 5,000 pixels per side. PNG/SVG support
 
 ## Projects, recovery and privacy
 
-**My maps** keeps named copies in this browser. Clearing browser data deletes them, so use **Save** for anything you need to keep.
+**My maps** keeps named copies in this browser. Clearing browser data deletes them, so use **File → Save project file** for anything you need to keep.
 
 Applied work and drafts can be recovered from one IndexedDB copy in this browser origin. On reload, choose Restore map or Discard recovery. Recovery is separate from a project-file download; storage failures are shown. Clear the copy under Metric details and local recovery. New edits create a new copy. Undo/Redo history is bounded to 30 steps/16 MB, retaining one larger current state when necessary.
 

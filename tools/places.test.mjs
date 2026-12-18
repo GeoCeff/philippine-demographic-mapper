@@ -66,6 +66,9 @@ test("rates divide by census population and area, and skip places without them",
   assert.deepEqual(plain(values("none")), [["0100000000", 10], ["0200000000", 10]]);
   assert.deepEqual(plain(values("per1000")), [["0100000000", 5]]);
   assert.deepEqual(plain(values("perKm2")), [["0100000000", 2.5]]);
+  run('state.mapMode = "categories"');
+  assert.deepEqual(plain(values("perKm2")), [["0100000000", 2.5]], "Categories mode must not show a total under a rate label");
+  run('state.mapMode = "statistics"');
 });
 
 test("two-sided colors keep zero in the middle, and color-blind lookalikes are found", () => {

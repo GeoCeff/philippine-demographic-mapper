@@ -91,7 +91,7 @@ function updateMergePreview() {
 
 async function renderLocalMaps(message = "") {
   const maps = await recoveryStore("list").catch(() => null);
-  el.localMapsStatus.textContent = maps ? message : "This browser does not allow local storage. Use Save to download a project file.";
+  el.localMapsStatus.textContent = maps ? message : "This browser does not allow local storage. Use File → Save project file to download a project file.";
   el.saveLocalMapButton.disabled = !maps;
   el.localMapsList.innerHTML = (maps || []).sort((a, b) => b.value.updatedAt.localeCompare(a.value.updatedAt)).map(({ key, value }) => `<li data-map-key="${escapeAttr(key)}"><input type="text" maxlength="160" aria-label="Map name" value="${escapeAttr(value.name)}"><small>${escapeHtml(new Date(value.updatedAt).toLocaleString())}</small><span class="local-map-actions"><button type="button" data-map-action="open">Open</button><button type="button" data-map-action="delete">Delete</button></span></li>`).join("") || "<li>No maps saved here yet.</li>";
 }
@@ -106,7 +106,7 @@ function bindLocalMaps() {
   el.closeLocalMapsButton.addEventListener("click", () => el.localMapsDialog.close());
   el.saveLocalMapButton.addEventListener("click", async () => {
     try { await saveLocalMap(projectPayload(), state.projectName); await renderLocalMaps("Map saved in this browser."); }
-    catch (error) { el.localMapsStatus.textContent = `Could not save here: ${error.message} Use Save to download a project file.`; }
+    catch (error) { el.localMapsStatus.textContent = `Could not save here: ${error.message} Use File → Save project file to download a project file.`; }
   });
   el.localMapsList.addEventListener("change", async (event) => {
     const key = event.target.closest("[data-map-key]")?.dataset.mapKey, saved = key && await recoveryStore("get", undefined, key);
@@ -155,7 +155,7 @@ function bindProjectWorkspaceEvents() {
       setCategoryPaint(false); render();
       if (typeof queueProjectSession === "function") { queueProjectSession(); await flushProjectSession(); }
       el.mergeProjectDialog.close(); mergeCandidate = null;
-      el.projectDropStatus.textContent = "Project content merged. Undo restores the previous map. Save downloads a combined project.";
+      el.projectDropStatus.textContent = "Project content merged. Undo restores the previous map. File → Save project file downloads the result.";
     } catch (error) { el.mergeProjectError.textContent = error.message; }
   });
   document.addEventListener("dragover", (event) => {

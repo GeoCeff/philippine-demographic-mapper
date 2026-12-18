@@ -205,15 +205,45 @@ function placeDetailsMarkup(feature, value, join) {
   `;
 }
 
-let tooltipContent = null;
+// Hover shows only what identifies a place and its value; clicking opens placeDetailsMarkup in the panel.
+function placeSummaryMarkup(feature, value, join) {
+  const parents = placeParents(feature).map(([, name]) => name);
+  const where = (parents.length > 1 ? parents.slice(1).reverse() : parents).join(", ");
+  const metric = activeMetricDetails(), name = metric.statistic.trim();
+  const hasValue = Number.isFinite(value), category = state.mapMode === "categories" ? categoryForPlace(feature.code) : null;
+  const color = state.mapMode === "categories" ? category?.color || state.missingColor : renderedScale ? getFeatureFill(feature, value, renderedScale) : "";
+  const swatch = color ? `<span class="tooltip-swatch" style="background:${escapeAttr(color)}"></span>` : "";
+  const customLabel = join ? customLabelForFeature(feature, join) : "";
+  const statistic = hasValue ? `<strong>${formatNumber(value)}</strong>${metric.unit ? ` ${escapeHtml(metric.unit)}` : ""}` : "No statistic";
+  return `
+    <p class="tooltip-name">${escapeHtml(feature.name)}</p>
+    <p class="tooltip-where">${escapeHtml([placeTypeLabel(feature), where].filter(Boolean).join(" · "))}</p>
+    ${state.mapMode === "categories" ? `<p class="tooltip-value">${swatch}<span><strong>${escapeHtml(category?.name || "Unassigned")}</strong></span></p>` : ""}
+    ${state.mapMode !== "categories" || hasValue ? `<p class="tooltip-value">${state.mapMode === "categories" ? "" : swatch}<span>${statistic}${hasValue && name && name.toLowerCase() !== "value" ? `<small>${escapeHtml(name)}</small>` : ""}</span></p>` : ""}
+    ${customLabel ? `<p class="tooltip-label">${escapeHtml(customLabel)}</p>` : ""}
+  `;
+}
+
+let tooltipContent = null, hoverOutline = null, tooltipHiddenAt = 0;
+function fadeHoverOutline() {
+  const outline = hoverOutline;
+  hoverOutline = null;
+  if (!outline) return;
+  outline.setAttribute("class", "map-hover-out");
+  setTimeout(() => outline.remove(), 200);
+}
 function showTooltip(event, feature, value, join) {
   const stage = el.mapStage.getBoundingClientRect(), canvas = el.mapSvg.getBoundingClientRect();
   if (el.mapTooltip.hidden || tooltipContent?.feature !== feature || tooltipContent.join !== join || !Object.is(tooltipContent.value, value)) {
-    const hint = workspaceUi.categoryPaint ? `Click or tap to assign ${state.categoryGroups.find((group) => group.id === workspaceUi.activeCategoryId)?.name || "the active category"}. Drag to pan.` : state.mapMode === "categories" ? "Click or tap to inspect or change the category, statistic and custom label." : "Click or tap to edit the statistic and custom label.";
-    el.mapTooltip.innerHTML = `${placeDetailsMarkup(feature, value, join)}<p class="place-tooltip-hint">${escapeHtml(hint)}</p>`;
+    const hint = workspaceUi.categoryPaint ? `Click to assign ${state.categoryGroups.find((group) => group.id === workspaceUi.activeCategoryId)?.name || "the active category"}` : "";
+    el.mapTooltip.innerHTML = `${placeSummaryMarkup(feature, value, join)}${hint ? `<p class="tooltip-where">${escapeHtml(hint)}</p>` : ""}`;
     tooltipContent = { feature, value, join };
+    fadeHoverOutline();
+    hoverOutline = createSvgElement("path", { class: "map-hover", "data-editor-only": "true", d: mapGeometryPath(feature), fill: "none", stroke: "#0a0a0a", "stroke-width": 1.75, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke", "pointer-events": "none" });
+    el.mapSvg.querySelector(".map-geography")?.appendChild(hoverOutline);
   }
-  el.mapTooltip.hidden = false;
+  // A faded-out card starts at the pointer; a visible one glides there.
+  const fresh = el.mapTooltip.hidden && Date.now() - tooltipHiddenAt > 250;
   el.mapTooltip.style.maxHeight = `${Math.max(0, canvas.height - 16)}px`;
   const tooltip = el.mapTooltip.getBoundingClientRect();
   const minLeft = canvas.left - stage.left + 8, minTop = canvas.top - stage.top + 8;
@@ -221,11 +251,16 @@ function showTooltip(event, feature, value, join) {
   const maxTop = Math.max(minTop, canvas.bottom - stage.top - tooltip.height - 8);
   const left = event.clientX + 12 + tooltip.width > canvas.right - 8 ? event.clientX - stage.left - tooltip.width - 12 : event.clientX - stage.left + 12;
   const top = event.clientY + 12 + tooltip.height > canvas.bottom - 8 ? event.clientY - stage.top - tooltip.height - 12 : event.clientY - stage.top + 12;
-  el.mapTooltip.style.left = `${clamp(left, minLeft, maxLeft)}px`;
-  el.mapTooltip.style.top = `${clamp(top, minTop, maxTop)}px`;
+  if (fresh) el.mapTooltip.style.transition = "none";
+  el.mapTooltip.style.translate = `${clamp(left, minLeft, maxLeft)}px ${clamp(top, minTop, maxTop)}px`;
+  if (fresh) { el.mapTooltip.getBoundingClientRect(); el.mapTooltip.style.transition = ""; }
+  el.mapTooltip.hidden = false;
 }
 
+// CSS delays and fades both directions, so quick passes show nothing and small gaps do not flicker.
 function hideTooltip() {
+  if (!el.mapTooltip.hidden) tooltipHiddenAt = Date.now();
   el.mapTooltip.hidden = true;
+  fadeHoverOutline();
   tooltipContent = null;
 }

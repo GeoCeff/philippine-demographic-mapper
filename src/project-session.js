@@ -33,7 +33,8 @@ function projectEditSignature(payload = projectPayload()) {
 
 function updateProjectSessionStatus() {
   if (!el.projectSaveStatus) return;
-  el.projectSaveStatus.textContent = projectSession.message || (projectSession.pending ? "Changes pending local recovery…" : projectSession.recoveryOk ? "Local recovery saved · Save downloads a project file" : "Save downloads an editable project file");
+  el.projectSaveStatus.textContent = projectSession.message || (projectSession.pending ? "Saving…" : projectSession.recoveryOk ? "Saved in this browser" : "");
+  el.projectSaveStatus.title = el.projectSaveStatus.textContent;
   el.undoProjectButton.disabled = projectSession.cursor <= 0;
   el.redoProjectButton.disabled = projectSession.cursor >= projectSession.history.length - 1;
 }

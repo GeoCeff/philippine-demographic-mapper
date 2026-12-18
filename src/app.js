@@ -14,6 +14,7 @@ const layoutItemMetrics = new WeakMap();
 let renderedFeatures = [];
 let renderedValues = new Map();
 let renderedJoin = null;
+let mapPaintedViewBox = null;
 let renderedScale = null, mapSpatialIndex = null, batchedViewport = null;
 let renderedBatchOrder = new Map(), renderedBorderWidth = 0;
 
@@ -532,6 +533,7 @@ function renderMap(visibleFeatures, join, scopedFeatures = visibleFeatures) {
   clearTimeout(mapLabelTimer);
   mapLabelTimer = null;
   const changedFeatures = renderedFeatures !== visibleFeatures;
+  mapPaintedViewBox = null;
   renderedFeatures = visibleFeatures;
   renderedValues = join.valueByCode;
   renderedJoin = join;
@@ -672,12 +674,15 @@ function mapGeometryPath(feature, batch = false) {
 function renderBatchedGeography(geography = el.mapSvg.querySelector(".map-geography")) {
   if (!mapSpatialIndex || !geography) return;
   const [x, y, width, height] = mapViewBox;
-  if (batchedViewport && x >= batchedViewport.minX && y >= batchedViewport.minY && x + width <= batchedViewport.maxX && y + height <= batchedViewport.maxY && width * 4 >= batchedViewport.maxX - batchedViewport.minX) return;
-  batchedViewport = { minX: x - width / 2, minY: y - height / 2, maxX: x + width * 1.5, maxY: y + height * 1.5 };
+  if (batchedViewport && x >= batchedViewport.minX && y >= batchedViewport.minY && x + width <= batchedViewport.maxX && y + height <= batchedViewport.maxY && width * 4 >= batchedViewport.width) return;
+  batchedViewport = { minX: x - width / 2, minY: y - height / 2, maxX: x + width * 1.5, maxY: y + height * 1.5, width: width * 2 };
+  const items = mapSpatialIndex.query(batchedViewport);
+  // Once every place is drawn, panning or zooming out never needs another build.
+  if (items.length === renderedFeatures.length) Object.assign(batchedViewport, { minX: -1e9, minY: -1e9, maxX: 1e9, maxY: 1e9 });
   geography.replaceChildren();
   const batches = new Map(), selected = [];
   renderedBatchOrder = new Map();
-  for (const item of mapSpatialIndex.query(batchedViewport).sort((a, b) => a.record - b.record)) {
+  for (const item of items.sort((a, b) => a.record - b.record)) {
     if (item.feature.code === state.selectedCode) { selected.push(item); continue; }
     const color = getFeatureFill(item.feature, renderedValues.get(item.feature.code), renderedScale);
     if (!batches.has(color)) batches.set(color, []);
@@ -715,7 +720,7 @@ function customLabelForFeature(feature, join) {
 
 function renderPlaceLabels(features, join, viewBox, target = el.mapSvg) {
   if (state.labelMode === "callout" && typeof renderCalloutLabels === "function") { renderCalloutLabels(features, join, viewBox, target); return; }
-  if (state.labelMode === "none") { el.labelStatus.textContent = "Choose a label display, then zoom in for small places."; return; }
+  if (state.labelMode === "none") { el.labelStatus.textContent = ""; return; }
   const fontSize = viewBox[2] * state.labelSize / 900;
   const candidates = features.filter((feature) => {
     const b = cachedFeatureGeometry(feature).bounds;
@@ -955,7 +960,32 @@ function renderNavigationLayout(focusedItem = document.activeElement?.closest?.(
   if (layoutEditor.enabled && focusedItem) el.mapSvg.querySelector(`[data-layout-item="${focusedItem}"]`)?.focus?.();
 }
 
+// Repainting thousands of shapes per frame is the slow part of a gesture. While one is active, large maps
+// keep the painted geography and only move its layer; settleMapViewport then repaints it sharply in place.
+function moveMapViewport(box) {
+  const geography = renderedFeatures.length > 500 ? el.mapSvg.querySelector(".map-geography") : null;
+  if (!geography) { updateMapViewport(box); return; }
+  if (!mapPaintedViewBox) {
+    mapPaintedViewBox = mapViewBox;
+    geography.removeAttribute("clip-path");
+    geography.classList.add("is-moving");
+  }
+  mapViewBox = box;
+  const [x, y, width] = mapPaintedViewBox, scale = width / box[2];
+  geography.style.transform = `translate(${x - box[0] * scale}px, ${y - box[1] * scale}px) scale(${scale})`;
+  renderBatchedGeography(geography);
+}
+
+function settleMapViewport() { if (mapPaintedViewBox) updateMapViewport(mapViewBox); }
+
 function updateMapViewport(box) {
+  if (mapPaintedViewBox) {
+    mapPaintedViewBox = null;
+    const geography = el.mapSvg.querySelector(".map-geography");
+    geography?.classList.remove("is-moving");
+    geography?.setAttribute("clip-path", "url(#map-viewport-clip)");
+    if (geography) geography.style.transform = "";
+  }
   mapViewBox = box;
   el.mapSvg.setAttribute("viewBox", box.join(" "));
   el.mapSvg.querySelectorAll(".map-background, .map-viewport-clip").forEach((node) => {
@@ -970,6 +1000,7 @@ function updateMapViewport(box) {
 }
 
 function refreshNavigationLabels() {
+  settleMapViewport();
   clearTimeout(mapLabelTimer);
   mapLabelTimer = null;
   const geography = el.mapSvg.querySelector(".map-geography");
@@ -978,7 +1009,7 @@ function refreshNavigationLabels() {
   const width = borderWidthFor(renderedFeatures, mapViewBox, mapCanvasSize?.width || 900);
   if (width !== renderedBorderWidth) {
     renderedBorderWidth = width;
-    geography.querySelectorAll(".map-batch, .map-feature > path").forEach((node) => node.setAttribute("stroke-width", node.parentNode.classList?.contains("is-selected") ? width + 1.4 : width));
+    geography.querySelectorAll(".map-batch, .map-feature > path").forEach((node) => node.setAttribute("stroke-width", node.parentNode?.classList?.contains("is-selected") ? width + 1.4 : width));
   }
   renderBubbles(renderedFeatures, renderedJoin, mapViewBox, geography);
   renderPlaceLabels(renderedFeatures, renderedJoin, mapViewBox, geography);
@@ -987,7 +1018,11 @@ function refreshNavigationLabels() {
 
 function mapPointFromClient(clientX, clientY) {
   const matrix = el.mapSvg.getScreenCTM();
-  return matrix ? new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse()) : null;
+  if (!matrix) return null;
+  const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+  if (!mapPaintedViewBox) return point;
+  const scale = mapViewBox[2] / mapPaintedViewBox[2];
+  return new DOMPoint(mapViewBox[0] + (point.x - mapPaintedViewBox[0]) * scale, mapViewBox[1] + (point.y - mapPaintedViewBox[1]) * scale);
 }
 
 function zoomMap(factor, anchor = null) {
@@ -998,7 +1033,7 @@ function zoomMap(factor, anchor = null) {
   if (newWidth === width) return;
   const ratio = newWidth / width;
   const point = anchor || { x: x + width / 2, y: y + height / 2 };
-  updateMapViewport([point.x - (point.x - x) * ratio, point.y - (point.y - y) * ratio, newWidth, height * ratio]);
+  moveMapViewport([point.x - (point.x - x) * ratio, point.y - (point.y - y) * ratio, newWidth, height * ratio]);
   hideTooltip();
   clearTimeout(mapLabelTimer);
   mapLabelTimer = setTimeout(refreshNavigationLabels, 120);
@@ -1033,6 +1068,7 @@ function bindMapNavigation() {
     if (pinch && touches.has(event.pointerId)) {
       if (event.type !== "pointerup") { cancelPinch(); return; }
       touches.delete(event.pointerId); pinch = null;
+      settleMapViewport();
       if (el.mapSvg.hasPointerCapture?.(event.pointerId)) el.mapSvg.releasePointerCapture(event.pointerId);
       const remaining = [...touches.entries()][0], matrix = el.mapSvg.getScreenCTM();
       drag = remaining && matrix ? { id: remaining[0], x: remaining[1].x, y: remaining[1].y,
@@ -1100,6 +1136,7 @@ function bindMapNavigation() {
   });
   el.mapSvg.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !mapViewBox) return;
+    settleMapViewport();
     const item = event.target.closest?.("[data-layout-item]");
     if (event.pointerType === "touch" && !layoutEditor.enabled && (!item || touches.size)) {
       if (touches.size >= 2 || (!touches.size && event.isPrimary === false) || (drag && !touches.has(drag.id))) return;
@@ -1142,7 +1179,7 @@ function bindMapNavigation() {
       const [x, y, width, height] = pinch.box, fittedWidth = mapFittedViewBox?.[2] || width;
       const newWidth = clamp(width * pinch.distance / distance, Math.max(1e-9, fittedWidth / 4096), fittedWidth * 8);
       const ratio = newWidth / width, point = new DOMPoint((a.x + b.x) / 2, (a.y + b.y) / 2).matrixTransform(pinch.inverse);
-      updateMapViewport([pinch.anchor.x - (point.x - x) * ratio, pinch.anchor.y - (point.y - y) * ratio, newWidth, height * ratio]);
+      moveMapViewport([pinch.anchor.x - (point.x - x) * ratio, pinch.anchor.y - (point.y - y) * ratio, newWidth, height * ratio]);
       hideTooltip();
       return;
     }
@@ -1157,7 +1194,7 @@ function bindMapNavigation() {
           moveLayoutItem(drag.layoutId, { x: drag.position.x + dx / rect.width, y: drag.position.y + dy / rect.height });
         } else {
           const matrix = drag.inverse;
-          updateMapViewport([drag.box[0] - dx * matrix.a - dy * matrix.c, drag.box[1] - dx * matrix.b - dy * matrix.d, drag.box[2], drag.box[3]]);
+          moveMapViewport([drag.box[0] - dx * matrix.a - dy * matrix.c, drag.box[1] - dx * matrix.b - dy * matrix.d, drag.box[2], drag.box[3]]);
         }
         hideTooltip();
       }
@@ -1228,7 +1265,7 @@ function renderSelection(join, visibleFeatures) {
   el.selectedPlaceValue.title = state.comparison?.enabled ? "Calculated comparison. Edit baseline/current cells in the Data table." : "";
   if (el.placeValueSource) el.placeValueSource.textContent = state.comparison?.enabled
     ? "Comparison is calculated from the imported columns. Edit those cells in the Data table; manual values are kept for normal statistics mode."
-    : "Applied edits take priority over imported data. A blank statistic clears the value; missing is not zero.";
+    : `${state.rate === "perKm2" ? "Enter the total; the map shows it per square kilometer. " : state.rate === "per1000" ? "Enter the total; the map shows it per 1,000 people. " : ""}Applied edits take priority over imported data. A blank statistic clears the value; missing is not zero.`;
   el.drilldownButton.hidden = feature.level === "barangay" || !getScopes().some((scope) => scope.type === feature.level && scope.code === feature.code);
   el.drilldownButton.textContent = ({ region: "View provinces and independent cities", province: "View cities and municipalities", city: "View barangays" })[feature.level] || "View child map";
   const draft = workspaceUi.drafts.get(feature.code);
