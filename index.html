@@ -3,16 +3,17 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Create Philippine choropleth maps from PSGC CSV data. Customize labels, colors and legends, and export SVG or PNG. Uses the September 2026 place list and includes 2024 census population.">
-    <meta name="application-name" content="Philippine Demographic Mapper">
-    <meta property="og:title" content="Philippine Demographic Mapper">
-    <meta property="og:description" content="A local-first map editor with barangay boundaries, built-in 2024 population, and SVG/PNG export. Uses the September 2026 place list.">
+    <meta name="description" content="Make Philippine barangay, city, and province maps with 2024 census data or your own CSV or Excel file. Free to use, with PNG and SVG export.">
+    <meta name="application-name" content="MapMaker PH">
+    <meta property="og:title" content="MapMaker PH | Philippine Barangay &amp; Census Map Maker">
+    <meta property="og:description" content="Make Philippine barangay, city, and province maps with 2024 census data or your own CSV or Excel file. Free to use, with PNG and SVG export.">
     <meta property="og:type" content="website">
-    <meta property="og:url" content="https://geoceff.github.io/philippine-demographic-mapper/">
-    <meta property="og:image" content="https://geoceff.github.io/philippine-demographic-mapper/docs/images/editor-desktop.png">
-    <meta property="og:image:alt" content="Philippine map editor with explicitly illustrative province scores">
+    <meta property="og:url" content="https://mapmakerph.pages.dev/">
+    <meta property="og:image" content="https://mapmakerph.pages.dev/docs/images/editor-desktop.png">
+    <meta property="og:image:alt" content="MapMaker PH editor displaying a Philippine map">
     <meta name="twitter:card" content="summary_large_image">
-    <title>Philippine Map Maker</title>
+    <title>MapMaker PH | Philippine Barangay &amp; Census Map Maker</title>
+    <link rel="canonical" href="https://mapmakerph.pages.dev/">
     <meta name="color-scheme" content="light dark">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://gibs.earthdata.nasa.gov https://tiles.maps.eox.at; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
     <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
@@ -52,13 +53,14 @@
     <script src="src/project-workspace.js" defer></script>
     <script src="src/app.js" defer></script>
     <script src="src/offline.js" defer></script>
-  </head>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"MapMaker PH","url":"https://mapmakerph.pages.dev/"}</script>
+</head>
   <body>
     <div class="app-shell">
       <header class="appbar">
         <div class="app-brand">
           <span class="brand-mark" aria-hidden="true">ph.</span>
-          <h1 class="app-name">Philippine Map Maker</h1>
+          <h1 class="app-name">MapMaker PH</h1>
         </div>
         <label class="project-title">
           <span class="visually-hidden">Project name</span>
@@ -485,7 +487,9 @@
             <div id="mapCanvas" class="map-canvas"><svg id="mapSvg" role="img" aria-labelledby="mapTitle" preserveAspectRatio="xMidYMid meet"></svg></div>
             <section id="startChoices" class="start-choices" aria-labelledby="startTitle" hidden>
               <h3 id="startTitle">What do you want to show?</h3>
+              <p class="start-intro note">Make a Philippine barangay, city, or province map from census data or your own spreadsheet. No account needed.</p>
               <button id="startPopulationButton" type="button"><span><b>2024 population density</b><small>Official census numbers, ready to style</small></span></button>
+              <button id="startCebuButton" type="button"><span><b>Try a Cebu map</b><small>Explore or export a ready-made 2024 density map</small></span></button>
               <button id="startCityButton" type="button"><span><b>My city or town, by barangay</b><small>Pick a place and see every barangay</small></span></button>
               <button id="startImportButton" type="button"><span><b>Numbers from my spreadsheet</b><small>CSV or Excel. Files stay on your device</small></span></button>
               <button id="startCategoriesButton" type="button"><span><b>Places I color by hand</b><small>Service areas, routes or groups</small></span></button>
@@ -580,7 +584,8 @@
     </dialog>
     <dialog id="cityStartDialog" aria-labelledby="cityStartTitle">
       <h2 id="cityStartTitle">Which city or town?</h2>
-      <form id="cityStartForm"><label class="field"><span>City or municipality</span><input id="cityStartInput" type="text" list="cityStartOptions" autocomplete="off" required></label><datalist id="cityStartOptions"></datalist>
+      <form id="cityStartForm"><label class="field"><span>City or municipality</span><input id="cityStartInput" type="text" autocomplete="off" placeholder="e.g. Cebu City" required></label>
+        <ul id="cityStartOptions" aria-label="Matching cities and municipalities"></ul>
         <p id="cityStartStatus" class="note" role="status"></p>
         <div class="dialog-actions"><button id="cancelCityStartButton" type="button">Cancel</button><button class="primary-button" type="submit">Show barangays</button></div></form>
     </dialog>

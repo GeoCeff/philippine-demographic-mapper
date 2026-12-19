@@ -34,7 +34,7 @@ jobs:
       - name: Stage the static app and generated map data
         run: |
           mkdir -p _site/data
-          cp index.html styles.css sw.js LICENSE README.md _site/
+          cp index.html styles.css sw.js sitemap.xml LICENSE README.md _site/
           cp -R src assets docs _site/
           cp data/source_metadata.json _site/data/
           cp -R data/generated _site/data/

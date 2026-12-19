@@ -1,8 +1,8 @@
-# Philippine Demographic Mapper
+# MapMaker PH
 
-Make Philippine maps from your own numbers or the built-in 2024 census: shaded maps, bubbles, or places you color by hand. Runs in your browser without an account, and your data stays on your device.
+Make Philippine barangay, city, and province maps from your own numbers or the built-in 2024 census: shaded maps, bubbles, or places you color by hand. Runs in your browser without an account, and your data stays on your device.
 
-[Open the map maker](https://geoceff.github.io/philippine-demographic-mapper/) · [Data tools](tools/README.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Open MapMaker PH](https://mapmakerph.pages.dev/) · [GitHub Pages mirror](https://geoceff.github.io/philippine-demographic-mapper/) · [Data tools](tools/README.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 ![Philippine Map Maker showing 2024 population density by province](docs/images/editor-desktop.png)
 

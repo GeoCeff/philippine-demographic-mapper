@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const context = vm.createContext({ console, Intl, structuredClone });
-for (const file of ["data", "state", "utils", "place-changes", "boundary-loader", "csv", "matching", "classification", "statistics", "map-3d", "map-points", "design-options", "design-draw", "design-presets", "design", "render-utils", "map-performance", "project-workspace", "interactive-export", "export"]) vm.runInContext(await readFile(`src/${file}.js`, "utf8"), context, { filename: file });
+for (const file of ["data", "state", "utils", "place-changes", "boundary-loader", "csv", "matching", "classification", "statistics", "data-workspace", "map-3d", "map-points", "design-options", "design-draw", "design-presets", "design", "render-utils", "map-performance", "project-workspace", "interactive-export", "export"]) vm.runInContext(await readFile(`src/${file}.js`, "utf8"), context, { filename: file });
 const run = (code) => vm.runInContext(code, context), state = run("state");
 const statistics = JSON.parse(await readFile("assets/data/statistics.json", "utf8"));
 
@@ -126,4 +126,19 @@ test("text wraps within its width, splits long words and keeps every letter", ()
   const lines = JSON.parse(JSON.stringify(run('wrapText("one two abcdefghij\\nñ₱", 5, (line) => line.length)')));
   assert.deepEqual(lines, ["one", "two", "abcde", "fghij", "ñ₱"]);
   assert.equal(run('wrapText("wide", 0, (line) => line.length).join("")'), "wide");
+});
+
+test("the barangay starter accepts common city names without guessing between duplicates", () => {
+  context.starterCities = [
+    { code: "0730600000", name: "City of Cebu", label: "City of Cebu, Central Visayas" },
+    { code: "0100000001", name: "San José", label: "San José, Province A" },
+    { code: "0200000002", name: "San Jose", label: "San Jose, Province B" }
+  ];
+  const codes = (query) => Array.from(run(`findStarterCities(starterCities, ${JSON.stringify(query)})`), ({ code }) => code);
+  assert.deepEqual(codes("  Cebu   City "), ["0730600000"]);
+  assert.deepEqual(codes("City of Cebu"), ["0730600000"]);
+  assert.deepEqual(codes("San Jose"), ["0100000001", "0200000002"]);
+  assert.deepEqual(codes("San Jose, Province B"), ["0200000002"]);
+  assert.deepEqual(codes("0730600000"), ["0730600000"]);
+  assert.deepEqual(codes(""), []);
 });

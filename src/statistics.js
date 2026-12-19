@@ -35,7 +35,7 @@ function builtInValue(feature, id = state.builtInData) {
   return row[BUILT_IN_DATA[id]?.key] ?? null;
 }
 
-async function showBuiltInData(id, rate = "none") {
+async function showBuiltInData(id, rate = "none", cityStart = {}) {
   const data = builtInDataset(id);
   if (!data || !await confirmDataReplacement()) return;
   const name = rate === "perKm2" ? `${data.name} density` : data.name, title = `${name}, ${data.period.replace(" census", "")}`;
@@ -46,6 +46,7 @@ async function showBuiltInData(id, rate = "none") {
     statisticLabel: name, metricUnit: data.unit, metricPeriod: data.period, metricSource: "Philippine Statistics Authority", numberPrecision: data.count ? "0" : "1",
     layoutTitle: title, projectName: title.replace(",", ""), sourceNote: PROJECT_STATE_DEFAULTS.sourceNote, comparison: { ...state.comparison, enabled: false } });
   if (data.levels !== ALL_LEVELS && !["region", "province"].includes(state.level)) Object.assign(state, { level: "province", scopeId: "PH" });
+  Object.assign(state, cityStart);
   resetWorkspaceEdits();
   render();
 }

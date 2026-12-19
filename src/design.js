@@ -502,24 +502,50 @@ function syncLookControls(features) {
   syncPageControls(); syncDesignControls();
 }
 
-// The quickest way to the map local staff ask for most: one city or town, by barangay.
+// Accept ordinary names such as "Cebu City", without picking between same-name places.
+function findStarterCities(cities, query) {
+  const key = (value) => normalizePlaceName(value).normalize("NFD").replace(/\p{M}/gu, "");
+  const wanted = key(query);
+  if (!wanted) return [];
+  const namesFor = ({ name, label, code }) => [name, label, code, name.replace(/^city of (.+)$/i, "$1 City")].map(key);
+  const exact = cities.filter((city) => namesFor(city).includes(wanted));
+  if (exact.length) return exact;
+  const loose = looseNameKey(query);
+  const similar = loose ? cities.filter(({ name }) => looseNameKey(name) === loose) : [];
+  return similar.length ? similar : cities.filter((city) => namesFor(city).some((name) => name.includes(wanted)));
+}
+
+function openStarterCity({ code, name }) {
+  return showBuiltInData("population", "perKm2", {
+    scopeId: `CITY-${code}`, level: "barangay", palette: "density", showMapLegend: true, showLayoutText: true,
+    sourceNote: "Population: PSA 2024 Census. Boundaries: PSA / NAMRIA via OCHA; approximate.",
+    layoutTitle: `${name}: population density, 2024`, projectName: `${name} population density 2024`
+  });
+}
+
 function bindCityStart() {
   const dialog = document.getElementById("cityStartDialog"), input = document.getElementById("cityStartInput"), status = document.getElementById("cityStartStatus"), list = document.getElementById("cityStartOptions");
   const cities = () => getAdminFeatures().filter((feature) => feature.level === "city" && /^\d{10}$/.test(feature.code)).map((feature) => ({ code: feature.code, name: feature.name, label: [feature.name, feature.provinceName && feature.provinceName !== feature.name ? feature.provinceName : feature.regionName].filter(Boolean).join(", ") }));
+  const choose = (city) => { dialog.close(); return openStarterCity(city); };
+  document.getElementById("startCebuButton").addEventListener("click", () => openStarterCity({ code: "0730600000", name: "Cebu City" }));
   document.getElementById("startCityButton").addEventListener("click", () => {
-    list.replaceChildren(...cities().map(({ label }) => { const option = document.createElement("option"); option.value = label; return option; }));
-    input.value = ""; status.textContent = ""; dialog.showModal();
+    input.value = ""; status.textContent = ""; list.replaceChildren(); dialog.showModal();
   });
   document.getElementById("cancelCityStartButton").addEventListener("click", () => dialog.close());
-  document.getElementById("cityStartForm").addEventListener("submit", async (event) => {
+  input.addEventListener("input", () => {
+    const found = findStarterCities(cities(), input.value);
+    list.replaceChildren(...found.slice(0, 6).map((city) => {
+      const item = document.createElement("li"), button = document.createElement("button");
+      button.type = "button"; button.textContent = `${city.label} · ${city.code}`;
+      button.addEventListener("click", () => choose(city));
+      item.append(button); return item;
+    }));
+    status.textContent = found.length > 6 ? `${found.length} matches. Add a province or use a PSGC code to narrow them down.` : "";
+  });
+  document.getElementById("cityStartForm").addEventListener("submit", (event) => {
     event.preventDefault();
-    const wanted = input.value.trim().toLowerCase(), all = cities();
-    const exact = all.filter(({ label, name }) => label.toLowerCase() === wanted || name.toLowerCase() === wanted), found = exact.length ? exact : all.filter(({ label }) => wanted && label.toLowerCase().includes(wanted));
-    if (found.length !== 1) { status.textContent = !found.length ? "No city or municipality has that name. Pick one from the list." : `${found.length} places match, such as ${found.slice(0, 3).map(({ label }) => label).join("; ")}. Pick one from the list.`; return; }
-    dialog.close();
-    Object.assign(state, { scopeId: `CITY-${found[0].code}`, level: "barangay", selectedCode: null });
-    await showPopulation("perKm2");
-    state.layoutTitle = `${found[0].name}: population density, 2024`; state.projectName = `${found[0].name} population density 2024`;
-    render();
+    const found = findStarterCities(cities(), input.value);
+    if (found.length === 1) return choose(found[0]);
+    status.textContent = found.length ? "More than one place matches. Choose a result below the search box." : "No match. Try the city name, province, or PSGC code.";
   });
 }
