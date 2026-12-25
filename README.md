@@ -102,7 +102,7 @@ Custom image dimensions range from 640 to 5,000 pixels per side. PNG and SVG sup
 
 ## Projects, recovery and privacy
 
-**My maps** keeps named copies in this browser. Clearing browser data deletes them, so use **File → Save project file** for anything you need to keep.
+**File → My maps** keeps named copies in this browser. Search them by name and sort by newest, oldest or name. Each card shows the map's area, level, type, data and last saved time. Edit a name in place, **Duplicate** a map into a separate copy, or **Download JSON** straight from its card; neither changes the map you have open. **Open** asks before replacing your work, and **Delete** needs a second confirmation. Clearing browser data deletes these copies, so download anything you need to keep.
 
 Applied work and drafts can be recovered from one IndexedDB copy in this browser origin. On reload, choose Restore map or Discard recovery. Recovery is separate from a project-file download; storage failures are shown. Clear the copy under Metric details and local recovery. New edits create a new copy. Undo/Redo history is bounded to 30 steps/16 MB, retaining one larger current state when necessary.
 

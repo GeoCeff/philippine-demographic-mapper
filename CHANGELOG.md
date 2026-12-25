@@ -4,6 +4,15 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### My maps library
+
+- Search saved maps by name, sort by newest, oldest or name, and see how many match.
+- Each card shows the saved map's colors, area, level, type, data and last saved time.
+- Duplicate a map into a separate copy or download its JSON from the card, without opening it.
+- Delete now asks on the card with Keep map in focus, and cancelling Open returns to the library.
+- Damaged entries no longer stop the other maps from being listed. Loading, empty, no-match and storage-error states each have their own message.
+- New saved maps use collision-resistant keys. Maps saved earlier keep theirs.
+
 ### Offline import precache
 
 - Explicitly precached `src/csv.js` and `assets/vendor/xlsx-0.20.3.min.js` alongside `src/data-import-worker.js` in `sw.js` (deduplicated, without eager worker execution or detailed barangay chunks), so the core app and local CSV/XLSX parser can work offline after a successful cache.

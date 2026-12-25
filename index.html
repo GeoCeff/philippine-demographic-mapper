@@ -557,12 +557,17 @@
       <ul id="placeUpdateReview"></ul>
       <form method="dialog" class="dialog-actions"><button class="primary-button" type="submit">OK</button></form>
     </dialog>
-    <dialog id="localMapsDialog" aria-labelledby="localMapsTitle">
-      <h2 id="localMapsTitle">My maps</h2>
-      <p class="note">These maps are stored only in this browser. Clearing browser data deletes them. Use File → Save project file to download a copy you can keep or share.</p>
-      <p id="localMapsStatus" class="note" role="status"></p>
-      <ul id="localMapsList" class="local-maps"></ul>
-      <div class="dialog-actions"><button id="closeLocalMapsButton" type="button">Close</button><button id="saveLocalMapButton" class="primary-button" type="button">Save this map here</button></div>
+    <dialog id="localMapsDialog" class="library-dialog" aria-labelledby="localMapsTitle" aria-describedby="localMapsNote">
+      <h2 id="localMapsTitle" tabindex="-1" autofocus>My maps</h2>
+      <p id="localMapsNote" class="note">Kept only in this browser. Clearing browser data deletes them, so download the JSON of any map you need to keep or share.</p>
+      <div id="localMapsTools" class="library-tools" role="search" aria-label="Saved maps" hidden>
+        <label class="library-search"><span class="visually-hidden">Search saved maps by name</span><input id="localMapsSearch" type="search" placeholder="Search by name" autocomplete="off"></label>
+        <label class="library-sort"><span>Sort</span><select id="localMapsSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name</option></select></label>
+      </div>
+      <p id="localMapsCount" class="library-count" role="status"></p>
+      <ul id="localMapsList" class="local-maps" role="list" aria-label="Saved maps" hidden></ul>
+      <div id="localMapsMessage" class="library-message" hidden></div>
+      <div class="dialog-actions"><p id="localMapsStatus" class="library-status" role="status"></p><button id="closeLocalMapsButton" type="button">Close</button><button id="saveLocalMapButton" class="primary-button" type="button">Save this map here</button></div>
     </dialog>
 
     <dialog id="replaceDataDialog" aria-labelledby="replaceDialogTitle" aria-describedby="replaceDialogText">
