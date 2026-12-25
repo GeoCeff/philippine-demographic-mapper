@@ -132,5 +132,5 @@ function syncBatchScopeOptions() {
   const selectedType = el.batchTypeSelect.value;
   const options = getScopes().filter((scope) => scope.type === selectedType && scope.allowedLevels.includes(state.level));
   el.batchScopesSelect.replaceChildren(...options.map((scope) => { const option = document.createElement("option"); option.value = scope.id; option.textContent = scope.name; option.selected = previous.has(scope.id); return option; }));
-  el.batchExportButton.disabled = !options.length;
+  el.batchExportButton.disabled = (typeof exportBusy === "function" && exportBusy()) || !options.length || el.exportFormatSelect?.value === "html";
 }

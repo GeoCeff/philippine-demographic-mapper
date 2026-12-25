@@ -73,22 +73,32 @@ function normalizeCode(value) {
   return String(value || "").trim().replace(/[^0-9A-Za-z_-]/g, "");
 }
 
+// Accepts a signed decimal, optionally with comma-grouped thousands, an exponent and a trailing % ("12%" is 12, not 0.12).
+// Anything else is NaN, so text such as "1,2" or "0x10" is reported instead of becoming a different number.
 function parseValue(value) {
-  const text = String(value ?? "").trim().replace(/,/g, "").replace(/%$/, "");
-  if (!text.trim()) return NaN;
-  const number = Number(text);
+  const match = /^([+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*%?$/.exec(String(value ?? "").trim());
+  const number = match ? Number(match[1].replace(/,/g, "")) : NaN;
   return Number.isFinite(number) ? number : NaN;
 }
 
-function rowsToCsv(headers, rows) {
+function rowsToCsv(headers, rows, { spreadsheetSafe = false } = {}) {
+  const escape = (value) => csvEscape(value, { spreadsheetSafe });
   return [
-    headers.map(csvEscape).join(","),
-    ...rows.map((row) => headers.map((header) => csvEscape(row[header])).join(","))
+    headers.map(escape).join(","),
+    ...rows.map((row) => headers.map((header) => escape(row[header])).join(","))
   ].join("\n");
 }
 
-function csvEscape(value) {
-  const text = String(value ?? "");
+function csvEscape(value, { spreadsheetSafe = false } = {}) {
+  const text = spreadsheetSafe ? neutralizeSpreadsheetFormula(value) : String(value ?? "");
   if (!/[",\r\n]/.test(text)) return text;
   return `"${text.replace(/"/g, "\"\"")}"`;
+}
+
+function neutralizeSpreadsheetFormula(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  const text = String(value ?? "");
+  if (!text) return text;
+  if (/^-(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) && Number.isFinite(Number(text.replace(/,/g, "")))) return text;
+  return /^(?:[\s\u0000-\u001F\u007F\uFEFF]*[=+\-@]|[\t\r\n])/.test(text) ? `'${text}` : text;
 }

@@ -4,6 +4,53 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### Offline import precache
+
+- Explicitly precached `src/csv.js` and `assets/vendor/xlsx-0.20.3.min.js` alongside `src/data-import-worker.js` in `sw.js` (deduplicated, without eager worker execution or detailed barangay chunks), so the core app and local CSV/XLSX parser can work offline after a successful cache.
+- Added a mocked service worker regression check in `tools/test-data-workspace.mjs` verifying precache entries, exclusion of detailed barangay chunks, and normal cache/fetch semantics. Verified actual Brave offline-origin QA: 55 cached entries included the worker and its CSV/XLSX dependencies, no detailed chunks; with the isolated local server stopped, the app opened and parsed a synthetic XLSX with both province rows matched. No production deployment or cross-browser claim.
+
+### Polish branch handoff (local only, not deployed)
+
+Summary of 17 verified local commits on the MapMaker polish branch, grouped by category. This is not a tagged release, version bump, or live deployment.
+
+#### Layout and mobile
+
+- Updated the Cebu card.
+- Improved responsive layout at 320 px and 360 px mobile widths.
+- Refined narrow import review rows for small screens.
+
+#### Search and import review
+
+- Search handles accents and extra spaces, supports exact city aliases, and prompts for a PSGC code on ambiguous names.
+- Added an alias cache to avoid redundant normalized lookups across queries.
+- Added Total, Ready and Excluded counts, with All, Ready and Excluded row filters in import review.
+- Kept import review state cached as display-only without applying stale results.
+- Neutralized formula-like text in exported review reports without altering original imported data.
+
+#### Export and reliability
+
+- Added a guard against duplicate export runs.
+- Clarified export outputs: optional PNG transparency vs. JPEG solid backgrounds, SVG, single offline interactive HTML page (not batch ZIP), and native Print/Save as PDF vs. saving an editable JSON project.
+
+#### Navigation and keyboard
+
+- Deliberate task navigation dismisses the opening help.
+- Improved keyboard navigation flow and focus handling.
+
+#### Performance (synthetic workloads)
+
+Timings and counts below are from synthetic workloads only, not universal real-world performance:
+
+- **5,000 repeated-name rows / 500 features:** ~37,226 ms -> 33 ms.
+- **500 distinct typos / 500 features:** 3,927 ms -> 1,359 ms, with identical suggestions.
+- **4 queries across 42,026 synthetic places:** 168,104 -> 42,026 name normalizations (75% reduction in normalizations, not a 75% speedup).
+
+#### Verification
+
+- All `npm` tests passed on the local branch.
+- Browser checks covered narrow/mobile review, exact city selection and ambiguity prompts, SVG export, and keyboard behavior.
+- No claim is made for full cross-browser or assistive-technology certification.
+
 ### Three layouts, background maps and live controls
 
 - Choose between three editor layouts: Studio, Guided and Atlas. Settings also has accent colors, text size, animations, the hover card and mouse wheel behavior. None of these change the map.
@@ -90,6 +137,7 @@ These changes are not part of a tagged release; the published editor deploys fro
 - Fix stale boundary retries, overview downgrades and detailed-border eligibility in smaller regional maps. Cancel obsolete requests and expose loading/partial/fallback detail status. Add native two-finger pinch navigation.
 - Add local recovery with explicit Restore/Discard, bounded undo/redo, New, saved cameras, metric metadata/precision and source-version notices. Add Focus map, export page preview, border presets and complete mobile background isolation; group map text controls in Appearance.
 - Preserve edits made while local recovery is being cleared, serialize deletion after pending saves, and invalidate deleted durable state without immediately recreating an unchanged recovery copy.
+- Keep recovery saving status and unload protection when newer edits are queued during an in-flight write, and invalidate `durableSignature` when a write starts so editing back to a previously durable state before a pending write finishes still writes it back instead of leaving stale recovery data.
 - Make boundary checks read-only and validate every detailed chunk against original geometry. Stage/rollback data output sets, validate custom polygons, support dense bounds and handle local-server errors without terminating the process.
 - Load original 2023 barangay geometry for province/city views and bounded zoomed overview areas, retaining all 42,026 curated records and original holes/islands. Add reproducible checksum-verified native SHP/SHX/DBF extraction, gzip city detail and explicit overview fallbacks. Replace national per-place SVG nodes with color batches, viewport culling and spatial hit testing; cache geography/search hierarchy lookups and tooltip content while preserving editable places and vector export.
 - Restyle the editor with monochrome surfaces, self-hosted Geist/Geist Mono/Geist Pixel fonts, numbered tool sections, soft map framing and a restrained halftone brand. Add persistent System/Light/Dark themes without changing project or export colors; preserve full-canvas navigation, readable mobile controls, keyboard focus and reduced-motion support.

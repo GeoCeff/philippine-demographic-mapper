@@ -63,7 +63,12 @@ function bindCategoryControls() {
     el.categoryGroupSelect.focus();
   });
   el.categoryPaintInput.addEventListener("change", () => { setCategoryPaint(el.categoryPaintInput.checked); render(); });
-  el.stopCategoryPaintButton.addEventListener("click", () => { if (typeof setMapEditingTool === "function") setMapEditingTool("inspect"); else setCategoryPaint(false); render(); });
+  el.stopCategoryPaintButton.addEventListener("click", () => {
+    if (typeof setMapEditingTool === "function") setMapEditingTool("inspect");
+    else setCategoryPaint(false);
+    render();
+    (el.mapToolSelect || el.fitMapButton)?.focus?.();
+  });
   el.assignCategoryButton.addEventListener("click", () => {
     if (assignPlaceCategory(state.selectedCode, el.selectedCategorySelect.value)) { render(); el.editStatus.textContent = "Category assigned. Statistics are unchanged."; }
   });
@@ -109,7 +114,7 @@ function bindWorkspaceEvents() {
   for (const id of ["controlsPanel", "panelHeading", "closeControlsButton", "taskTabs", "placeEditor", "panelBackdrop",
     "backToControlsButton", "openExportButton", "projectNameInput", "areaFilterInput", "areaHelp", "searchStatus", "mapStatus",
     "widerAreaButton", "boundaryDetailsButton", "boundaryDialog", "closeBoundaryDialogButton", "dataColumns",
-    "dataKindNotice", "importReviewDetails", "palettePreview", "classificationHelp", "thresholdsField", "binsField", "exportFormatSelect",
+    "dataKindNotice", "importReviewDetails", "palettePreview", "classificationHelp", "thresholdsField", "binsField", "exportFormatSelect", "exportFormatHelp", "batchFormatHelp", "batchScopesSelect", "batchExportButton",
     "downloadMapButton", "exportSizeSelect", "customExportSize", "replaceDataDialog", "replaceDialogText",
     "cancelReplaceButton", "saveBeforeReplaceButton", "confirmReplaceButton"]) el[id] = document.getElementById(id);
   for (const id of ["startChoices", "rateField", "labelSizeField", "legendDetails", "styleTemplateSelect"]) el[id] = document.getElementById(id);
@@ -164,7 +169,7 @@ function bindWorkspaceEvents() {
   el.confirmReplaceButton.addEventListener("click", () => el.replaceDataDialog.close("replace"));
   el.saveBeforeReplaceButton.addEventListener("click", () => { saveProject(); el.replaceDataDialog.close("replace"); });
   el.downloadMapButton.addEventListener("click", () => typeof downloadCurrentMap === "function" ? downloadCurrentMap() : el.exportFormatSelect.value === "svg" ? exportSvg() : exportPng());
-  el.exportFormatSelect.addEventListener("change", () => { el.downloadMapButton.textContent = `Download ${el.exportFormatSelect.value === "html" ? "web page" : el.exportFormatSelect.value.toUpperCase()}`; });
+  el.exportFormatSelect.addEventListener("change", syncExportFormatControls);
   el.exportSizeSelect.addEventListener("change", () => {
     const size = PAGE_SIZES[el.exportSizeSelect.value];
     if (size) [state.exportWidth, state.exportHeight] = size;
@@ -182,8 +187,41 @@ function bindWorkspaceEvents() {
     // An open styled dropdown handles its own keys; older browsers never deliver them here.
     if (window.CSS?.supports?.("selector(:open)") && document.querySelector("select:open")) return;
     if (el.boundaryDialog.open || el.replaceDataDialog.open || el.recoveryDialog?.open || el.newProjectDialog?.open) return;
-    if (event.key === "Escape" && (workspaceUi.categoryPaint || (typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect"))) { event.preventDefault(); if (typeof setMapEditingTool === "function") setMapEditingTool("inspect"); else setCategoryPaint(false); render(); return; }
-    if (event.key === "Escape" && layoutEditor.enabled) { event.preventDefault(); setLayoutEditMode(false); return; }
+    const isFocusableControl = (node) => Boolean(node && !node.hidden && !node.disabled && node.isConnected !== false
+      && node.getAttribute?.("hidden") == null && node.getAttribute?.("aria-hidden") !== "true"
+      && !node.closest?.("[hidden]") && !node.closest?.("[inert]") && !node.closest?.('[aria-hidden="true"]')
+      && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0));
+    if (event.key === "Escape" && (workspaceUi.categoryPaint || (typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect"))) {
+      event.preventDefault();
+      const active = document.activeElement;
+      const fromStopButton = active === el.stopCategoryPaintButton;
+      const focusedCode = active?.closest?.(".map-feature")?.getAttribute?.("data-code");
+      if (typeof setMapEditingTool === "function") setMapEditingTool("inspect"); else setCategoryPaint(false);
+      render();
+      if (fromStopButton) (el.mapToolSelect || el.fitMapButton)?.focus?.();
+      else if (focusedCode) {
+        const featureNodes = [...(el.mapSvg?.querySelectorAll?.(".map-feature") || [])];
+        const replacement = featureNodes.find((node) => node.getAttribute?.("data-code") === focusedCode && node.getAttribute?.("role") && isFocusableControl(node));
+        if (replacement) {
+          for (const node of featureNodes) if (node !== replacement && node.getAttribute?.("tabindex") === "0") node.setAttribute("tabindex", "-1");
+          replacement.setAttribute("tabindex", "0");
+          replacement.focus?.();
+        }
+      }
+      return;
+    }
+    if (event.key === "Escape" && layoutEditor.enabled) {
+      event.preventDefault();
+      const active = document.activeElement;
+      const needsFallback = !active || active === document.body || active.isConnected === false || Boolean(active.closest?.("[data-layout-item]"));
+      setLayoutEditMode(false);
+      if (!layoutEditor.enabled && needsFallback && (!document.activeElement || document.activeElement === document.body || document.activeElement === active || document.activeElement.isConnected === false)) {
+        const fallback = [el.arrangeMapButton, el.fitMapButton].find(isFocusableControl)
+          || [...(el.mapSvg?.querySelectorAll?.(".map-feature") || [])].find((node) => node.getAttribute?.("role") && node.getAttribute?.("tabindex") === "0" && isFocusableControl(node));
+        fallback?.focus?.();
+      }
+      return;
+    }
     if (event.key === "Escape" && workspaceUi.isOpen && window.matchMedia("(max-width: 900px)").matches) {
       event.preventDefault(); closeWorkspacePanel();
     } else if (event.key === "Escape" && workspaceUi.editorOpen) {
@@ -370,8 +408,14 @@ function syncLayoutControls(forcePosition = false) {
   el.resetLayoutButton.disabled = !Object.keys(state.layoutPositions || {}).length;
 }
 
+function dismissStartChoices() {
+  workspaceUi.startDismissed = true;
+  if (el.startChoices) el.startChoices.hidden = true;
+}
+
 function setActivePanel(name, { open = true, focus = false } = {}) {
   if (!["places", "data", "appearance", "design", "export"].includes(name)) return;
+  if (open && name !== "places") dismissStartChoices();
   if (!workspaceUi.isOpen) workspaceUi.returnFocus = document.activeElement;
   if (name === "appearance" && typeof inspectorActive === "function" && inspectorActive()) {
     // Studio always shows the style beside the map, so asking for it only puts the place card away.
@@ -510,6 +554,23 @@ function filterAreaOptions() {
   index.lastQuery = query;
 }
 
+function syncExportFormatControls() {
+  if (!el.exportFormatSelect) return;
+  const format = el.exportFormatSelect.value || "png", html = format === "html";
+  el.downloadMapButton.textContent = `Download ${html ? "web page" : format.toUpperCase()}`;
+  if (el.exportFormatHelp) el.exportFormatHelp.textContent = ({
+    png: `Best for slides, docs and sharing. Background is currently ${state.transparent ? "transparent" : "solid"} (depends on your map settings).`,
+    jpeg: "Best for smaller photo-style files and web uploads. Always uses a solid background color.",
+    svg: "Best for print, reports and design tools. Vector shapes and text scale sharply at any size.",
+    html: "Best for sharing hover details, zoom and a data table in one file. Opens offline in any browser; exports one map at a time."
+  })[format] || "";
+  if (el.batchFormatHelp) el.batchFormatHelp.textContent = html
+    ? "Not available for Interactive web page. Choose PNG, JPEG or SVG above to download an area ZIP; web pages export one map at a time."
+    : `Uses ${format === "svg" ? "SVG" : format.toUpperCase()} selected above. One map per area, saved in a single ZIP.`;
+  if (typeof syncExportBusyState === "function") syncExportBusyState();
+  else if (el.batchExportButton && el.batchScopesSelect) el.batchExportButton.disabled = html || !el.batchScopesSelect.children.length;
+}
+
 function renderWorkspace(join, features) {
   syncCategoryControls(features);
   if (document.activeElement !== el.projectNameInput) el.projectNameInput.value = state.projectName;
@@ -533,6 +594,7 @@ function renderWorkspace(join, features) {
   el.rateField.hidden = state.mapMode === "categories";
   el.labelSizeField.hidden = state.labelMode === "none";
   el.legendDetails.hidden = !state.showMapLegend;
+  syncExportFormatControls();
   const size = Object.entries(PAGE_SIZES).find(([, [width, height]]) => width === state.exportWidth && height === state.exportHeight)?.[0] || "custom";
   if (el.exportSizeSelect.value !== "custom" || size === "custom") el.exportSizeSelect.value = size;
   el.customExportSize.hidden = el.exportSizeSelect.value !== "custom";
