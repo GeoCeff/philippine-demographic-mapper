@@ -273,6 +273,14 @@
                 <div id="bubbleDataField" class="field-group" hidden><label class="field"><span>Circles show</span><select id="bubbleDataSelect"></select></label><p id="bubbleDataStatus" class="note" role="status"></p></div>
                 <label class="field"><span>Color palette</span><select id="paletteSelect"></select></label>
                 <div id="palettePreview" class="palette-preview" aria-hidden="true"></div>
+                <div class="palette-workflow" aria-label="Reusable palette colors">
+                  <div id="paletteHexStrip" class="palette-hex-strip" role="list" aria-label="Current palette hex colors"></div>
+                  <button id="copyPaletteButton" type="button">Copy hex colors</button>
+                  <label class="field"><span>Paste hex colors</span><textarea id="palettePasteInput" rows="2" maxlength="2000" spellcheck="false" autocomplete="off" placeholder="#fde0c2, #fd8d3c, #8c2d04" aria-describedby="palettePasteHelp paletteWorkflowStatus"></textarea></label>
+                  <p id="palettePasteHelp" class="note">Use 6-digit hex colors separated by commas or spaces (2 to 32). Nothing changes until you click Apply palette.</p>
+                  <button id="applyPaletteButton" type="button">Apply palette</button>
+                  <p id="paletteWorkflowStatus" class="note palette-workflow-status" role="status" aria-live="polite"></p>
+                </div>
                 <div id="ownColors" class="own-colors" role="group" aria-label="Your own colors"><span>Your own colors</span><input type="color" aria-label="Lowest"><input type="color" aria-label="Middle"><input type="color" aria-label="Highest"></div>
                 <label class="toggle"><input id="reverseColorsInput" type="checkbox"><span>Reverse colors</span></label>
               </div>

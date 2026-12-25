@@ -267,6 +267,101 @@ function bindThemePreference() {
   apply();
 }
 
+const PALETTE_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
+const PALETTE_MAX_COLORS = 32;
+
+function parsePaletteHexInput(value, { minColors = 2, maxColors = PALETTE_MAX_COLORS } = {}) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return { ok: false, error: minColors === 1 ? "Paste 1 to 32 hex colors (such as #fde0c2)." : `Paste ${minColors} to ${maxColors} hex colors (such as #fde0c2, #fd8d3c, #8c2d04).` };
+  }
+  if (raw.length > 10000) {
+    return { ok: false, error: `Input is too long. Paste up to ${maxColors} 6-digit hex colors.` };
+  }
+  const tokens = raw.split(/[\s,;]+/).filter(Boolean);
+  if (!tokens.length) {
+    return { ok: false, error: minColors === 1 ? "Paste 1 to 32 hex colors (such as #fde0c2)." : `Paste ${minColors} to ${maxColors} hex colors (such as #fde0c2, #fd8d3c, #8c2d04).` };
+  }
+  const colors = [];
+  for (const token of tokens) {
+    if (!PALETTE_COLOR_PATTERN.test(token)) {
+      const sample = token.length > 24 ? `${token.slice(0, 21)}…` : token;
+      return { ok: false, error: `Invalid color “${sample}”. Use 6-digit hex colors such as #fde0c2.` };
+    }
+    colors.push(token.toLowerCase());
+  }
+  if (colors.length > maxColors) {
+    return { ok: false, error: `Too many colors (${colors.length}). Use up to ${maxColors} hex colors.` };
+  }
+  if (colors.length < minColors) {
+    return { ok: false, error: `Enter at least ${minColors} hex ${minColors === 1 ? "color" : "colors"} for this color grouping.` };
+  }
+  return { ok: true, colors };
+}
+
+function formatPaletteHexText(colors) {
+  return (Array.isArray(colors) ? colors : []).filter((color) => typeof color === "string" && PALETTE_COLOR_PATTERN.test(color)).map((color) => color.toLowerCase()).join(", ");
+}
+
+function setPaletteWorkflowStatus(message, kind = "") {
+  if (!el.paletteWorkflowStatus) return;
+  el.paletteWorkflowStatus.textContent = message;
+  if (kind) el.paletteWorkflowStatus.dataset.state = kind;
+  else delete el.paletteWorkflowStatus.dataset.state;
+}
+
+async function copyPaletteHex() {
+  const rawColors = customizationScale?.colors?.length ? customizationScale.colors : typeof buildScale === "function" ? buildScale([], new Map()).colors : [];
+  const text = formatPaletteHexText(rawColors);
+  if (!text) {
+    setPaletteWorkflowStatus("No palette colors to copy.", "error");
+    return false;
+  }
+  const count = text.split(", ").length;
+  const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null;
+  if (!clipboard || typeof clipboard.writeText !== "function") {
+    setPaletteWorkflowStatus("Could not copy to clipboard. Select and copy the hex codes above.", "error");
+    return false;
+  }
+  try {
+    await clipboard.writeText(text);
+    setPaletteWorkflowStatus(`Copied ${count} hex ${count === 1 ? "color" : "colors"} to clipboard.`, "success");
+    return true;
+  } catch {
+    setPaletteWorkflowStatus("Could not copy to clipboard. Select and copy the hex codes above.", "error");
+    return false;
+  }
+}
+
+function applyPastedPalette() {
+  if (state.classification === "custom" && typeof parseThresholds === "function" && parseThresholds(state.customThresholds).length >= PALETTE_MAX_COLORS) {
+    el.palettePasteInput?.setAttribute("aria-invalid", "true");
+    setPaletteWorkflowStatus("Reduce custom break values to 31 or fewer to apply a custom palette.", "error");
+    return false;
+  }
+  const minColors = state.classification === "highlight" ? 1 : 2;
+  const parsed = parsePaletteHexInput(el.palettePasteInput?.value ?? "", { minColors, maxColors: PALETTE_MAX_COLORS });
+  if (!parsed.ok) {
+    el.palettePasteInput?.setAttribute("aria-invalid", "true");
+    setPaletteWorkflowStatus(parsed.error, "error");
+    return false;
+  }
+  el.palettePasteInput?.removeAttribute("aria-invalid");
+  if (typeof flushProjectSession === "function") flushProjectSession();
+  state.customColors = state.reverseColors ? [...parsed.colors].reverse() : [...parsed.colors];
+  render();
+  if (typeof queueProjectSession === "function") queueProjectSession();
+  const count = parsed.colors.length, noun = count === 1 ? "color" : "colors";
+  if (state.classification === "highlight" && count > 1) {
+    setPaletteWorkflowStatus(`Applied ${count} custom ${noun}. Highlight mode uses the first color (${parsed.colors[0]}). Undo restores the previous palette.`, "success");
+  } else if (state.reverseColors) {
+    setPaletteWorkflowStatus(`Applied ${count} custom ${noun} (reverse direction kept). Undo restores the previous palette.`, "success");
+  } else {
+    setPaletteWorkflowStatus(`Applied ${count} custom ${noun}. Undo restores the previous palette.`, "success");
+  }
+  return true;
+}
+
 function bindCustomizationControls() {
   const fields = [
     ["reverseColorsInput", "reverseColors", "boolean"],
@@ -283,7 +378,8 @@ function bindCustomizationControls() {
   const ids = [...fields.map(([id]) => id), "legendScaleOutput", "legendOpacityOutput", "legendMissingOptions",
     "legendClassControls", "classControlsStatus", "resetClassStylesButton", "layoutTextScaleOutput", "layoutItemSelect",
     "layoutXInput", "layoutYInput", "layoutPresetSelect", "applyLayoutPresetButton", "resetLayoutButton", "layoutPositionHelp",
-    "arrangeMapButton", "layoutEditStatus"];
+    "arrangeMapButton", "layoutEditStatus",
+    "paletteHexStrip", "copyPaletteButton", "palettePasteInput", "palettePasteHelp", "applyPaletteButton", "paletteWorkflowStatus"];
   ids.forEach((id) => { el[id] = document.getElementById(id); });
   fields.forEach(([id, key, type, min, max]) => {
     el[id].addEventListener("change", () => {
@@ -316,8 +412,13 @@ function bindCustomizationControls() {
   el.resetClassStylesButton.addEventListener("click", () => {
     state.customColors = [];
     state.legendLabels = [];
+    el.palettePasteInput?.removeAttribute("aria-invalid");
+    setPaletteWorkflowStatus("Palette reset to the selected preset.", "success");
     render();
   });
+  el.copyPaletteButton.addEventListener("click", copyPaletteHex);
+  el.applyPaletteButton.addEventListener("click", () => { applyPastedPalette(); });
+  el.palettePasteInput.addEventListener("input", () => { el.palettePasteInput.removeAttribute("aria-invalid"); });
   el.layoutItemSelect.addEventListener("change", () => {
     selectLayoutItem(el.layoutItemSelect.value);
     syncLayoutControls();
@@ -361,6 +462,35 @@ function renderCustomizationControls(features, join) {
     swatch.setAttribute("style", `background-color:${color}`);
     return swatch;
   }));
+  if (el.paletteHexStrip) {
+    const validColors = customizationScale.colors.filter((color) => typeof color === "string" && PALETTE_COLOR_PATTERN.test(color)).map((color) => color.toLowerCase());
+    el.paletteHexStrip.replaceChildren(...validColors.map((color) => {
+      const chip = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+      chip.setAttribute("class", "palette-hex-chip");
+      chip.setAttribute("role", "listitem");
+      const swatch = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+      swatch.setAttribute("class", "palette-hex-swatch");
+      swatch.setAttribute("aria-hidden", "true");
+      swatch.setAttribute("style", `background-color:${color}`);
+      const code = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+      code.setAttribute("class", "palette-hex-code");
+      code.textContent = color;
+      chip.appendChild(swatch);
+      chip.appendChild(code);
+      return chip;
+    }));
+  }
+  if (el.copyPaletteButton) {
+    el.copyPaletteButton.disabled = !customizationScale.colors.some((color) => typeof color === "string" && PALETTE_COLOR_PATTERN.test(color));
+  }
+  if (el.palettePasteHelp) {
+    const tooManyBreaks = state.classification === "custom" && typeof parseThresholds === "function" && parseThresholds(state.customThresholds).length >= PALETTE_MAX_COLORS;
+    el.palettePasteHelp.textContent = tooManyBreaks
+      ? "Reduce custom break values to 31 or fewer to apply pasted palette colors."
+      : state.classification === "highlight"
+        ? "Use 6-digit hex colors separated by commas or spaces (1 to 32; highlight mode uses the first). Nothing changes until you click Apply palette."
+        : "Use 6-digit hex colors separated by commas or spaces (2 to 32). Nothing changes until you click Apply palette.";
+  }
   // ponytail: edit up to 32 classes here; paginate this form if larger scales need individual controls.
   const editable = customizationScale.colors.length <= 32;
   el.classControlsStatus.textContent = editable
