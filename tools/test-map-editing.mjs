@@ -137,4 +137,70 @@ for (const invalidation of ["new", "scope", "scope-roundtrip"]) {
   assert.deepEqual(plain(state.hiddenCodes), [], `a delayed bulk edit must not mutate a different map after ${invalidation}`);
 }
 state.scopeId = "PH"; context.resetMapEditing();
-console.log("Map editing passed: atomic bulk changes, level-aware visibility/recovery, scoped lists, explicit tools, rectangle/lasso, pan safety and editor-only outlines");
+
+const prevQueryAll = el.mapSvg.querySelectorAll;
+const prevFitMapButton = el.fitMapButton;
+const prevMapToolSelect = el.mapToolSelect;
+const prevRender = context.render;
+try {
+  const makeFeatureNode = (code, tabindex, { role = "button", hidden = false, hiddenAttr = false, ariaHidden = null } = {}) => {
+    const attrs = { "data-code": code, tabindex: String(tabindex) };
+    if (role) attrs.role = role;
+    if (hiddenAttr) attrs.hidden = "";
+    if (ariaHidden !== null) attrs["aria-hidden"] = ariaHidden;
+    const node = {
+      attrs, hidden, disabled: false, isConnected: true, focused: false,
+      getAttribute(key) { return Object.hasOwn(this.attrs, key) ? this.attrs[key] : null; },
+      setAttribute(key, value) { this.attrs[key] = String(value); },
+      closest() { return null; },
+      getClientRects() { return this.hidden || Object.hasOwn(this.attrs, "hidden") ? [] : [{}]; },
+      focus() { this.focused = true; }
+    };
+    return node;
+  };
+  let renderedNodes = [];
+  el.mapSvg.querySelectorAll = (selector) => selector === ".map-feature" ? renderedNodes : [];
+  el.fitMapButton = { hidden: false, disabled: false, isConnected: true, focused: false, getAttribute: () => null, closest: () => null, getClientRects: () => [{}], focus() { this.focused = true; } };
+  el.mapToolSelect = undefined;
+
+  context.setMapEditingTool("paint");
+  renderedNodes = [
+    makeFeatureNode("a", 0, { role: null }),
+    makeFeatureNode("a", 0, { hidden: true }),
+    makeFeatureNode("a", -1, { ariaHidden: "true" }),
+    makeFeatureNode("b", 0, { role: "button" }),
+    makeFeatureNode("a", -1, { role: "button" })
+  ];
+  context.render = () => {};
+  context.applyMapEditingTool(features[0], { type: "keydown" });
+  assert.equal(renderedNodes[4].focused, true, "keyboard editing must refocus the visible non-island boundary");
+  assert.deepEqual(renderedNodes.map((n) => n.getAttribute("tabindex")), ["-1", "-1", "-1", "-1", "0"], "exactly one roving tabindex=0 must remain after keyboard editing");
+  assert.equal(renderedNodes[0].focused, false);
+  assert.equal(renderedNodes[1].focused, false);
+  assert.equal(renderedNodes[2].focused, false);
+
+  renderedNodes = [
+    makeFeatureNode("a", 0, { role: null }),
+    makeFeatureNode("a", -1, { hiddenAttr: true }),
+    makeFeatureNode("b", -1, { role: "button" })
+  ];
+  context.applyMapEditingTool(features[0], { type: "keydown" });
+  assert.equal(renderedNodes[2].focused, true, "when edited code only has hidden/island nodes, focus must move to a visible boundary");
+  assert.deepEqual(renderedNodes.map((n) => n.getAttribute("tabindex")), ["-1", "-1", "0"]);
+
+  renderedNodes = [
+    makeFeatureNode("a", 0, { role: null }),
+    makeFeatureNode("a", -1, { hidden: true })
+  ];
+  el.fitMapButton.focused = false;
+  context.applyMapEditingTool(features[0], { type: "keydown" });
+  assert.equal(el.fitMapButton.focused, true, "when no boundary is focusable, keyboard editing must fall back to a visible map control");
+  assert.deepEqual(renderedNodes.map((n) => n.getAttribute("tabindex")), ["-1", "-1"]);
+} finally {
+  el.mapSvg.querySelectorAll = prevQueryAll;
+  el.fitMapButton = prevFitMapButton;
+  el.mapToolSelect = prevMapToolSelect;
+  context.render = prevRender;
+  context.resetMapEditing();
+}
+console.log("Map editing passed: atomic bulk changes, level-aware visibility/recovery, scoped lists, explicit tools, rectangle/lasso, pan safety, editor-only outlines and keyboard boundary focus");

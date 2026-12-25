@@ -61,11 +61,11 @@ function syncSea() {
 
 function renderPlaceList(join = renderedJoin, features = renderedFeatures) {
   if (!el.placeList || !join) return;
-  const categories = state.mapMode === "categories", query = normalizePlaceName(el.geographySearchInput.value), ranked = categories ? [] : rankedPlaces(features, join.valueByCode), byCode = new Map(features.map((feature) => [feature.code, feature])), seen = new Set(ranked.map((place) => place.code));
+  const categories = state.mapMode === "categories", rawQuery = el.geographySearchInput.value, codeQuery = rawQuery.trim().toLowerCase(), query = normalizeGeographySearchKey(rawQuery), ranked = categories ? [] : rankedPlaces(features, join.valueByCode), byCode = new Map(features.map((feature) => [feature.code, feature])), seen = new Set(ranked.map((place) => place.code));
   const all = [...ranked.map(({ code }) => byCode.get(code)), ...[...byCode.values()].filter(({ code }) => !seen.has(code))];
-  const found = query ? all.filter((feature) => normalizePlaceName(`${feature.name} ${feature.code}`).includes(query)) : all, top = ranked.reduce((most, { value }) => Math.max(most, Math.abs(value)), 0);
+  const found = codeQuery ? all.filter((feature) => matchesGeographySearch(feature, codeQuery, query)) : all, top = ranked.reduce((most, { value }) => Math.max(most, Math.abs(value)), 0);
   el.placeListSection.hidden = !features.length;
-  document.getElementById("placeListTitle").textContent = query ? `${found.length.toLocaleString()} ${found.length === 1 ? "match" : "matches"}` : ranked.length ? "Highest first" : "Places";
+  document.getElementById("placeListTitle").textContent = codeQuery ? `${found.length.toLocaleString()} ${found.length === 1 ? "match" : "matches"}` : ranked.length ? "Highest first" : "Places";
   document.getElementById("placeListUnit").textContent = ranked.length ? activeMetricDetails().unit || "" : "";
   el.placeList.innerHTML = found.slice(0, PLACE_LIST_LIMIT).map((feature) => {
     const value = join.valueByCode.get(feature.code), known = Number.isFinite(value), group = categories && categoryForPlace(feature.code), parent = shortPlaceName(placeParents(feature).at(-1)?.[1], feature.regionCode), color = categories ? group?.color || state.missingColor : renderedScale ? getFeatureFill(feature, value, renderedScale) : state.missingColor;
@@ -151,8 +151,8 @@ function bindLayouts() {
   // Three colors of your own, blended into the groups between them.
   el.ownColors = document.getElementById("ownColors");
   el.ownColors.addEventListener("input", () => { state.customColors = [...el.ownColors.querySelectorAll("input")].map((input) => input.value); state.reverseColors = false; render(); });
-  const pictures = { startPopulationButton: ["reef", "density"], startCityButton: ["chart", "emerald"], startImportButton: ["mist", "bay"], startCategoriesButton: ["paper", "okabeIto"] };
-  for (const [id, [water, palette]] of Object.entries(pictures)) { const { sea, page } = waterSettings(water); document.getElementById(id).prepend(lookPreview(`start-${water}`, { sea, page, land: spread(PALETTES[palette].colors) })); }
+  const pictures = { startPopulationButton: ["reef", "density"], startCebuButton: ["ripples", "density"], startCityButton: ["chart", "emerald"], startImportButton: ["mist", "bay"], startCategoriesButton: ["paper", "okabeIto"] };
+  for (const [id, [water, palette]] of Object.entries(pictures)) { const { sea, page } = waterSettings(water); document.getElementById(id).prepend(lookPreview(`start-${id}`, { sea, page, land: spread(PALETTES[palette].colors) })); }
   arrangeLayout();
 }
 

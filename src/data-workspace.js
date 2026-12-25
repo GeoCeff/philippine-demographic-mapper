@@ -1,6 +1,49 @@
 "use strict";
 
-const dataWorkspace = { pending: null, file: null, choices: new Map(), reviewPage: 0, tablePage: 0, tableQuery: "", tableFilter: "all", message: "", loading: false, request: 0, cancelRead: null };
+const dataWorkspace = { pending: null, file: null, choices: new Map(), reviewPage: 0, reviewFilter: "all", tablePage: 0, tableQuery: "", tableFilter: "all", message: "", loading: false, request: 0, cancelRead: null };
+let importReviewCache = null;
+
+function invalidateImportReview() { importReviewCache = null; }
+
+function captureImportReviewKey(pending, featureIndex = getLevelFeatureIndex(), scope = getScope()) {
+  const adminFeatures = typeof generatedAdminFeatures !== "undefined" ? generatedAdminFeatures : null;
+  const missingShapes = typeof generatedMissingShapes !== "undefined" ? generatedMissingShapes : null;
+  return {
+    pending,
+    file: dataWorkspace.file,
+    rows: pending.rows,
+    rowsLength: pending.rows?.length ?? 0,
+    columns: pending.columns,
+    columnsLength: pending.columns?.length ?? 0,
+    settingsKey: JSON.stringify(pending.settings),
+    choicesKey: JSON.stringify([...dataWorkspace.choices]),
+    boundarySource: state.boundarySource,
+    scopeId: state.scopeId,
+    level: state.level,
+    scopeKey: JSON.stringify(scope),
+    features: featureIndex.features,
+    featuresLength: featureIndex.features?.length ?? 0,
+    byCode: featureIndex.byCode,
+    byCodeSize: featureIndex.byCode?.size ?? 0,
+    adminFeatures,
+    adminFeaturesLength: adminFeatures?.length ?? 0,
+    missingShapes,
+    missingShapesSize: missingShapes?.size ?? 0,
+    placeChanges: typeof PLACE_CHANGES !== "undefined" ? PLACE_CHANGES : null
+  };
+}
+
+function importReviewKeysMatch(a, b) {
+  return a.pending === b.pending && a.file === b.file && a.rows === b.rows && a.rowsLength === b.rowsLength
+    && a.columns === b.columns && a.columnsLength === b.columnsLength
+    && a.settingsKey === b.settingsKey && a.choicesKey === b.choicesKey
+    && a.boundarySource === b.boundarySource && a.scopeId === b.scopeId && a.level === b.level
+    && a.scopeKey === b.scopeKey && a.features === b.features && a.featuresLength === b.featuresLength
+    && a.byCode === b.byCode && a.byCodeSize === b.byCodeSize
+    && a.adminFeatures === b.adminFeatures && a.adminFeaturesLength === b.adminFeaturesLength
+    && a.missingShapes === b.missingShapes && a.missingShapesSize === b.missingShapesSize
+    && a.placeChanges === b.placeChanges;
+}
 
 function normalizePlaceName(value) { return String(value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en"); }
 
@@ -10,14 +53,34 @@ function looseNameKey(value) {
     .replace(/\bsto\b\.?/g, "santo").replace(/\bsta\b\.?/g, "santa").replace(/\bst\b\.?/g, "saint").replace(/\bgen\b\.?/g, "general").replace(/[^a-z0-9]+/g, "");
 }
 
-function editDistance(a, b) {
-  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    row = next;
+function editDistance(a, b, max = Infinity) {
+  if (max < 0) return max + 1;
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  if (a.length > b.length) [a, b] = [b, a];
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  const bounded = Number.isFinite(max), band = bounded ? Math.floor(max) : n, stop = bounded ? max + 1 : Infinity;
+  let prev = new Array(n + 1), curr = new Array(n + 1);
+  const initEnd = bounded ? Math.min(n, band) : n;
+  for (let j = 0; j <= initEnd; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    const from = Math.max(1, i - band), to = Math.min(n, i + band);
+    const charA = a[i - 1];
+    curr[0] = i <= band ? i : stop;
+    if (from > 1) curr[from - 1] = stop;
+    let rowMin = curr[0];
+    for (let j = from; j <= to; j++) {
+      const up = bounded && j === i + band ? stop : prev[j];
+      const cost = prev[j - 1] + (charA === b[j - 1] ? 0 : 1);
+      const value = Math.min(curr[j - 1] + 1, up + 1, cost);
+      curr[j] = value;
+      if (value < rowMin) rowMin = value;
+    }
+    if (bounded && rowMin > max) return stop;
+    const tmp = prev; prev = curr; curr = tmp;
   }
-  return row[b.length];
+  return bounded && prev[n] > max ? stop : prev[n];
 }
 
 // Finds the parents of any city or barangay code, loaded or not: a barangay code starts with its city's seven digits.
@@ -54,25 +117,44 @@ function canRollUp(pending) {
 }
 
 function reviewTabularImport(parsed, settings, features, scope, choices = new Map()) {
-  const byCode = new Map(features.map((feature) => [feature.code, feature])), byName = new Map();
-  for (const feature of byCode.values()) {
+  const byCode = new Map(features.map((feature) => [feature.code, feature])), byName = settings.matchMode === "name" ? new Map() : null;
+  if (byName) for (const feature of byCode.values()) {
     const name = normalizePlaceName(feature.name);
     if (!byName.has(name)) byName.set(name, []);
     byName.get(name).push(feature);
   }
   let looseNames = null;
+  const suggestionCache = new Map();
   const suggest = (text) => {
     const key = looseNameKey(text);
     if (!key) return [];
+    if (suggestionCache.has(key)) return suggestionCache.get(key);
     if (!looseNames) {
       looseNames = new Map();
-      for (const feature of byCode.values()) if (featureInScope(feature, scope)) { const name = looseNameKey(feature.name); looseNames.set(name, [...looseNames.get(name) || [], feature]); }
+      for (const feature of byCode.values()) if (featureInScope(feature, scope)) {
+        const name = looseNameKey(feature.name);
+        if (!looseNames.has(name)) looseNames.set(name, []);
+        looseNames.get(name).push(feature);
+      }
     }
-    if (looseNames.has(key)) return looseNames.get(key).slice(0, 12);
+    let result;
+    if (looseNames.has(key)) result = looseNames.get(key).slice(0, 12);
     // ponytail: typo search only for lists up to 2,500 names; choose a smaller area to get it for barangays.
-    if (key.length < 5 || looseNames.size > 2500) return [];
-    const limit = key.length < 8 ? 1 : 2;
-    return [...looseNames].filter(([name]) => Math.abs(name.length - key.length) <= limit && editDistance(name, key) <= limit).flatMap(([, places]) => places).slice(0, 6);
+    else if (key.length < 5 || looseNames.size > 2500) result = [];
+    else {
+      const limit = key.length < 8 ? 1 : 2;
+      result = [];
+      for (const [name, places] of looseNames) {
+        if (Math.abs(name.length - key.length) > limit || editDistance(name, key, limit) > limit) continue;
+        for (const place of places) {
+          result.push(place);
+          if (result.length === 6) break;
+        }
+        if (result.length === 6) break;
+      }
+    }
+    if (suggestionCache.size < 50000) suggestionCache.set(key, result);
+    return result;
   };
   const records = parsed.rows.map((row, index) => {
     const key = row[settings.keyColumn], parent = normalizePlaceName(row[settings.parentColumn]);
@@ -150,17 +232,32 @@ async function importDataFile(file, sheetName = "") {
       parentColumn: chooseColumn(parsed.columns, ["parent", "parent_name", "city", "municipality", "province", "region"], ""),
       valueColumn: chooseNumericColumn(parsed.rows, parsed.columns, keyColumn) || parsed.columns.find((column) => column !== keyColumn) || "",
       categoryColumn: chooseColumn(parsed.columns, ["category", "group", "class"], ""), mode: "numeric", duplicates: "exclude", combine: "none" } };
-    dataWorkspace.file = file; dataWorkspace.choices.clear(); dataWorkspace.reviewPage = 0;
+    dataWorkspace.file = file; dataWorkspace.choices.clear(); dataWorkspace.reviewPage = 0; dataWorkspace.reviewFilter = "all"; invalidateImportReview();
     dataWorkspace.message = "Review the place matching and skipped rows before applying. Existing map data stays in place until Apply.";
     if (typeof setActivePanel === "function") setActivePanel("data");
   } catch (error) { if (request === dataWorkspace.request) dataWorkspace.message = error.message; }
   finally { if (request === dataWorkspace.request) { dataWorkspace.loading = false; renderDataWorkspace(); } }
 }
 
+function computeImportReviewEntry(pending) {
+  const featureIndex = getLevelFeatureIndex(), scope = getScope();
+  const key = captureImportReviewKey(pending, featureIndex, scope);
+  const canCombine = canRollUp(pending);
+  pending.rolled = pending.settings.combine === "sum" && canCombine ? rollUpRows(pending, pending.settings, smallerPlaceFinder(state.level)) : null;
+  const review = reviewTabularImport(pending.rolled || pending, pending.settings, featureIndex.features, scope, dataWorkspace.choices);
+  importReviewCache = { key, review, rolled: pending.rolled, canCombine };
+  return importReviewCache;
+}
+
 function importReview() {
   const pending = dataWorkspace.pending;
-  if (pending) pending.rolled = pending.settings.combine === "sum" && canRollUp(pending) ? rollUpRows(pending, pending.settings, smallerPlaceFinder(state.level)) : null;
-  return pending ? reviewTabularImport(pending.rolled || pending, pending.settings, getLevelFeatureIndex().features, getScope(), dataWorkspace.choices) : null;
+  if (!pending) { invalidateImportReview(); return null; }
+  return computeImportReviewEntry(pending).review;
+}
+
+function getDisplayImportReviewEntry(pending) {
+  if (importReviewCache && importReviewCache.rolled === pending.rolled && importReviewKeysMatch(importReviewCache.key, captureImportReviewKey(pending))) return importReviewCache;
+  return computeImportReviewEntry(pending);
 }
 
 function bindDataWorkspaceEvents() {
@@ -168,18 +265,31 @@ function bindDataWorkspaceEvents() {
   byId("pendingImportControls").addEventListener("change", (event) => {
     const pending = dataWorkspace.pending; if (!pending) return;
     if (event.target.id === "importSheetSelect") { importDataFile(dataWorkspace.file, event.target.value); return; }
-    if (event.target.dataset.importSetting) { pending.settings[event.target.dataset.importSetting] = event.target.value; dataWorkspace.choices.clear(); dataWorkspace.reviewPage = 0; }
-    if (event.target.dataset.resolveRow) dataWorkspace.choices.set(Number(event.target.dataset.resolveRow) - 1, event.target.value);
+    if (event.target.id === "importReviewFilter") { dataWorkspace.reviewFilter = ["all", "excluded", "ready"].includes(event.target.value) ? event.target.value : "all"; dataWorkspace.reviewPage = 0; renderPendingImportReview(pending, { reuseReview: true }); return; }
+    if (event.target.dataset.importSetting) { pending.settings[event.target.dataset.importSetting] = event.target.value; dataWorkspace.choices.clear(); dataWorkspace.reviewPage = 0; invalidateImportReview(); }
+    if (event.target.dataset.resolveRow) { dataWorkspace.choices.set(Number(event.target.dataset.resolveRow) - 1, event.target.value); invalidateImportReview(); }
     renderDataWorkspace();
   });
   byId("applyImportButton").addEventListener("click", applyReviewedImport);
-  byId("cancelImportButton").addEventListener("click", () => { dataWorkspace.request++; dataWorkspace.cancelRead?.(); dataWorkspace.loading = false; dataWorkspace.pending = null; dataWorkspace.file = null; dataWorkspace.message = "Import cancelled. Your map data is unchanged."; renderDataWorkspace(); });
+  byId("cancelImportButton").addEventListener("click", () => { dataWorkspace.request++; dataWorkspace.cancelRead?.(); dataWorkspace.loading = false; dataWorkspace.pending = null; dataWorkspace.file = null; dataWorkspace.reviewPage = 0; dataWorkspace.reviewFilter = "all"; invalidateImportReview(); dataWorkspace.message = "Import cancelled. Your map data is unchanged."; renderDataWorkspace(); });
   byId("downloadImportReviewButton").addEventListener("click", () => {
     const review = importReview(); if (!review) return;
+    const headers = ["data_row", "identifier", "resolved_code", "status", "candidates"];
     const rows = review.records.map((item) => ({ data_row: item.index + 1, identifier: item.row[dataWorkspace.pending.settings.keyColumn], resolved_code: item.code, status: item.reason, candidates: item.candidates.map((feature) => `${feature.code}: ${feature.name}`).join("; ") }));
-    downloadBlob(new Blob([rowsToCsv(["data_row", "identifier", "resolved_code", "status", "candidates"], rows)], { type: "text/csv;charset=utf-8" }), "import-review.csv");
+    const prefixed = headers.some((header) => neutralizeSpreadsheetFormula(header) !== String(header ?? ""))
+      || rows.some((row) => headers.some((header) => neutralizeSpreadsheetFormula(row[header]) !== String(row[header] ?? "")));
+    if (prefixed) {
+      dataWorkspace.message = "Import review downloaded. Formula-like text was prefixed with an apostrophe (') so spreadsheet apps treat it as literal text.";
+      const status = byId("dataWorkspaceStatus");
+      if (status) status.textContent = dataWorkspace.message;
+    }
+    downloadBlob(new Blob([rowsToCsv(headers, rows, { spreadsheetSafe: true })], { type: "text/csv;charset=utf-8" }), "import-review.csv");
   });
-  for (const [id, amount] of [["importReviewPrevious", -1], ["importReviewNext", 1]]) byId(id).addEventListener("click", () => { dataWorkspace.reviewPage += amount; renderDataWorkspace(); });
+  for (const [id, amount] of [["importReviewPrevious", -1], ["importReviewNext", 1]]) byId(id).addEventListener("click", () => {
+    dataWorkspace.reviewPage += amount;
+    if (dataWorkspace.pending) renderPendingImportReview(dataWorkspace.pending, { reuseReview: true });
+    else renderDataWorkspace();
+  });
   byId("dataTableSearch").addEventListener("input", (event) => { dataWorkspace.tableQuery = event.target.value; dataWorkspace.tablePage = 0; renderLinkedDataTable(); });
   byId("dataTableFilter").addEventListener("change", (event) => { dataWorkspace.tableFilter = event.target.value; dataWorkspace.tablePage = 0; renderLinkedDataTable(); });
   for (const [id, amount] of [["dataTablePrevious", -1], ["dataTableNext", 1]]) byId(id).addEventListener("click", () => { dataWorkspace.tablePage += amount; renderLinkedDataTable(); });
@@ -246,7 +356,7 @@ async function applyReviewedImport() {
   state.importProvenance = { fileName: dataWorkspace.file.name.slice(0, 240), sheetName: (pending.sheetName || "").slice(0, 128), matchMode: pending.settings.matchMode,
     rowCount: pending.rows.length, appliedRows: review.accepted.length, skippedRows: review.skipped.length, categoryOverlay: categoriesOnly };
   dataWorkspace.message = `${review.accepted.length.toLocaleString()} rows applied; ${review.skipped.length.toLocaleString()} skipped.${categoriesOnly ? " Existing statistics are preserved. Blank categories leave assignments unchanged." : " Original columns are preserved alongside reviewed place codes."}`;
-  dataWorkspace.pending = null; dataWorkspace.file = null; dataWorkspace.tablePage = 0; render();
+  dataWorkspace.pending = null; dataWorkspace.file = null; dataWorkspace.reviewPage = 0; dataWorkspace.reviewFilter = "all"; dataWorkspace.tablePage = 0; invalidateImportReview(); render();
 }
 
 function applyPeriodComparison() {
@@ -258,6 +368,83 @@ function applyPeriodComparison() {
   state.comparison = comparison; state.mapMode = "statistics";
   if (["density", "densityOriginal"].includes(state.palette) && !state.customColors.length) state.palette = "change";
   dataWorkspace.message = "Comparison applied. Manual statistic values are ignored while comparing; custom labels and saved edits are preserved. Review the unit and source before exporting."; render();
+}
+
+function renderPendingImportReview(pending, { reuseReview = false } = {}) {
+  if (!pending || !document.getElementById("pendingImportRows")) return;
+  const entry = reuseReview ? getDisplayImportReviewEntry(pending) : computeImportReviewEntry(pending);
+  const review = entry.review;
+  const filter = ["all", "excluded", "ready"].includes(dataWorkspace.reviewFilter) ? dataWorkspace.reviewFilter : "all";
+  dataWorkspace.reviewFilter = filter;
+  const filteredRecords = filter === "excluded" ? review.skipped : filter === "ready" ? review.accepted : review.records;
+  const filterControl = document.getElementById("importReviewFilter");
+  if (filterControl) {
+    const nextFilterOptions = [["all", "All rows", review.records.length], ["excluded", "Excluded rows", review.skipped.length], ["ready", "Ready rows", review.accepted.length]]
+      .map(([value, label, count]) => `<option value="${value}"${value === filter ? " selected" : ""}>${label} (${count.toLocaleString()})</option>`).join("");
+    if (filterControl.innerHTML !== nextFilterOptions) filterControl.innerHTML = nextFilterOptions;
+    filterControl.value = filter;
+  }
+  const pageCount = Math.max(1, Math.ceil(filteredRecords.length / 20)); dataWorkspace.reviewPage = clamp(dataWorkspace.reviewPage, 0, pageCount - 1);
+  const reviewSignature = JSON.stringify([state.boundarySource, state.scopeId, state.level, pending.settings, [...dataWorkspace.choices], review.accepted.length, review.skipped.length]);
+  if (pending.reviewSignature !== reviewSignature) document.getElementById("acknowledgeSkippedInput").checked = false;
+  pending.reviewSignature = reviewSignature;
+  const totalCount = review.records.length, readyCount = review.accepted.length, excludedCount = review.skipped.length;
+  const rolledSummary = pending.rolled ? ` Added up from ${pending.rolled.added.toLocaleString()} smaller places. Not added: ${pending.rolled.problems.unknown} unknown, ${pending.rolled.problems.blank} without a number, ${pending.rolled.problems.repeated} repeated.` : "";
+  const summaryText = `${totalCount.toLocaleString()} rows · ${readyCount.toLocaleString()} ready · ${excludedCount.toLocaleString()} excluded · ${review.recodedCount ? `${review.recodedCount.toLocaleString()} older codes updated · ` : ""}${review.ambiguousCount} need a choice · ${review.duplicateCount} duplicate rows · ${review.invalidValueCount} invalid statistics. Matches use this map level and area. Blank statistics remain missing; zero is valid.${rolledSummary}`;
+  const summaryEl = document.getElementById("pendingImportSummary");
+  if (summaryEl.textContent !== summaryText) summaryEl.textContent = summaryText;
+  const metricsEl = document.getElementById("pendingImportMetrics");
+  if (metricsEl) {
+    const nextMetrics = [
+      ["Total", totalCount, totalCount ? "neutral" : "zero"],
+      ["Ready", readyCount, readyCount ? "ready" : "zero"],
+      ["Excluded", excludedCount, excludedCount ? "excluded" : "zero"]
+    ].map(([label, count, stateName]) => `<div class="import-review-stat" data-state="${stateName}"><dt>${label}</dt><dd>${count.toLocaleString()}</dd></div>`).join("");
+    if (metricsEl.innerHTML !== nextMetrics) metricsEl.innerHTML = nextMetrics;
+  }
+  const detailsEl = document.getElementById("pendingImportDetails");
+  if (detailsEl) {
+    const issueParts = [
+      review.recodedCount ? `${review.recodedCount.toLocaleString()} older ${review.recodedCount === 1 ? "code" : "codes"} updated` : "",
+      review.ambiguousCount ? `${review.ambiguousCount.toLocaleString()} need a choice` : "",
+      review.duplicateCount ? `${review.duplicateCount.toLocaleString()} duplicate ${review.duplicateCount === 1 ? "row" : "rows"}` : "",
+      review.invalidValueCount ? `${review.invalidValueCount.toLocaleString()} invalid ${review.invalidValueCount === 1 ? "statistic" : "statistics"}` : ""
+    ].filter(Boolean);
+    const nextDetails = !totalCount ? `No rows to review.${rolledSummary}`
+      : `${issueParts.length ? `${issueParts.join(" · ")}. ` : !excludedCount ? "All rows ready. " : ""}Matches use this map level and area. Blank statistics remain missing; zero is valid.${rolledSummary}`;
+    if (detailsEl.textContent !== nextDetails) detailsEl.textContent = nextDetails;
+  }
+  document.getElementById("importCombineField").hidden = !entry.canCombine;
+  document.getElementById("importCombineSelect").value = pending.settings.combine;
+  const filterLabel = filter === "excluded" ? "Excluded rows" : filter === "ready" ? "Ready rows" : "All rows";
+  const emptyMessage = !review.records.length ? "No rows to review." : filter === "excluded" ? "No excluded rows. All rows are ready to apply." : filter === "ready" ? "No ready rows yet. Resolve excluded rows or switch to Excluded rows or All rows." : "No rows to review.";
+  const page = filteredRecords.slice(dataWorkspace.reviewPage * 20, dataWorkspace.reviewPage * 20 + 20);
+  const renderReviewOption = (record, feature) => {
+    const selected = record.code === feature.code ? " selected" : "";
+    const label = escapeHtml(feature.name + " · " + featurePath(feature) + " · " + feature.code);
+    return `<option value="${escapeAttr(feature.code)}"${selected}>${label}</option>`;
+  };
+  const renderReviewMatch = (record) => {
+    if (record.candidates.length > 1 || record.suggested) {
+      const rowNumber = record.index + 1;
+      const candidateOptions = record.candidates.map((feature) => renderReviewOption(record, feature)).join("");
+      return `<select aria-label="Resolve data row ${rowNumber}" data-resolve-row="${rowNumber}"><option value="">Exclude unresolved row</option>${candidateOptions}</select>`;
+    }
+    return escapeHtml(record.feature ? record.feature.name + " · " + record.feature.code : "No match");
+  };
+  const reviewBody = page.map((record) => {
+    const rowNumber = record.index + 1;
+    const rowState = record.code ? "ready" : "excluded";
+    const inputText = escapeHtml(record.row[pending.settings.keyColumn]);
+    const matchHtml = renderReviewMatch(record);
+    const statusText = escapeHtml(record.reason);
+    return `<tr role="row" data-row-state="${rowState}"><th scope="row" role="rowheader" data-label="Row">${rowNumber}</th><td role="cell" data-label="Input">${inputText}</td><td role="cell" data-label="Match">${matchHtml}</td><td role="cell" data-label="Status">${statusText}</td></tr>`;
+  }).join("") || `<tr role="row"><td role="cell" colspan="4" class="import-review-empty">${emptyMessage}</td></tr>`;
+  const captionText = `Place matching review — ${filterLabel} (${filteredRecords.length.toLocaleString()}) · page ${dataWorkspace.reviewPage + 1} of ${pageCount}`;
+  document.getElementById("pendingImportRows").innerHTML = `<table class="review-table" role="table"><caption>${captionText}</caption><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Row</th><th scope="col" role="columnheader">Input</th><th scope="col" role="columnheader">Match</th><th scope="col" role="columnheader">Status</th></tr></thead><tbody role="rowgroup">${reviewBody}</tbody></table>`;
+  document.getElementById("importReviewPrevious").disabled = dataWorkspace.reviewPage === 0; document.getElementById("importReviewNext").disabled = dataWorkspace.reviewPage + 1 >= pageCount;
+  document.getElementById("acknowledgeSkippedField").hidden = !review.skipped.length;
+  document.getElementById("applyImportButton").disabled = !review.accepted.length || dataWorkspace.loading;
 }
 
 function renderDataWorkspace(join) {
@@ -272,18 +459,7 @@ function renderDataWorkspace(join) {
     const sheet = document.getElementById("importSheetSelect"); sheet.innerHTML = (pending.sheets || []).map((name) => `<option value="${escapeAttr(name)}"${name === pending.sheetName ? " selected" : ""}>${escapeHtml(name)}</option>`).join(""); sheet.parentElement.hidden = !pending.sheets;
     document.getElementById("importParentField").hidden = pending.settings.matchMode !== "name";
     document.getElementById("importValueField").hidden = pending.settings.mode === "category"; document.getElementById("importCategoryField").hidden = pending.settings.mode !== "category";
-    const review = importReview(), pageCount = Math.max(1, Math.ceil(review.records.length / 20)); dataWorkspace.reviewPage = clamp(dataWorkspace.reviewPage, 0, pageCount - 1);
-    const reviewSignature = JSON.stringify([state.boundarySource, state.scopeId, state.level, pending.settings, [...dataWorkspace.choices], review.accepted.length, review.skipped.length]);
-    if (pending.reviewSignature !== reviewSignature) document.getElementById("acknowledgeSkippedInput").checked = false;
-    pending.reviewSignature = reviewSignature;
-    document.getElementById("pendingImportSummary").textContent = `${review.records.length.toLocaleString()} rows · ${review.accepted.length.toLocaleString()} ready · ${review.skipped.length.toLocaleString()} excluded · ${review.recodedCount ? `${review.recodedCount.toLocaleString()} older codes updated · ` : ""}${review.ambiguousCount} need a choice · ${review.duplicateCount} duplicate rows · ${review.invalidValueCount} invalid statistics. Matches use this map level and area. Blank statistics remain missing; zero is valid.${pending.rolled ? ` Added up from ${pending.rolled.added.toLocaleString()} smaller places. Not added: ${pending.rolled.problems.unknown} unknown, ${pending.rolled.problems.blank} without a number, ${pending.rolled.problems.repeated} repeated.` : ""}`;
-    document.getElementById("importCombineField").hidden = !canRollUp(pending);
-    document.getElementById("importCombineSelect").value = pending.settings.combine;
-    const page = review.records.slice(dataWorkspace.reviewPage * 20, dataWorkspace.reviewPage * 20 + 20);
-    document.getElementById("pendingImportRows").innerHTML = `<table class="review-table"><caption>Place matching review — page ${dataWorkspace.reviewPage + 1} of ${pageCount}</caption><thead><tr><th scope="col">Row</th><th scope="col">Input</th><th scope="col">Match</th><th scope="col">Status</th></tr></thead><tbody>${page.map((record) => `<tr><th scope="row">${record.index + 1}</th><td>${escapeHtml(record.row[pending.settings.keyColumn])}</td><td>${record.candidates.length > 1 || record.suggested ? `<select aria-label="Resolve data row ${record.index + 1}" data-resolve-row="${record.index + 1}"><option value="">Exclude unresolved row</option>${record.candidates.map((feature) => `<option value="${escapeAttr(feature.code)}"${record.code === feature.code ? " selected" : ""}>${escapeHtml(`${feature.name} · ${featurePath(feature)} · ${feature.code}`)}</option>`).join("")}</select>` : escapeHtml(record.feature ? `${record.feature.name} · ${record.feature.code}` : "No match")}</td><td>${escapeHtml(record.reason)}</td></tr>`).join("")}</tbody></table>`;
-    document.getElementById("importReviewPrevious").disabled = dataWorkspace.reviewPage === 0; document.getElementById("importReviewNext").disabled = dataWorkspace.reviewPage + 1 >= pageCount;
-    document.getElementById("acknowledgeSkippedField").hidden = !review.skipped.length;
-    document.getElementById("applyImportButton").disabled = !review.accepted.length || dataWorkspace.loading;
+    renderPendingImportReview(pending, { reuseReview: false });
   }
   const comparison = state.comparison || {}, comparisonPanel = document.getElementById("periodComparisonControls"); comparisonPanel.hidden = !state.columns.length;
   const comparisonKey = JSON.stringify([state.columns, comparison]);

@@ -8,7 +8,7 @@ self.addEventListener("install", (event) => event.waitUntil((async () => {
   const files = [...(page + css).matchAll(/(?:src=|href=|url\()"((?:src|assets)\/[^"]+|styles\.css)"/g)].map((match) => match[1]);
   const cache = await caches.open(CACHE);
   // Barangay shapes stay online-only: they are too large to store without asking.
-  await cache.addAll(["./", ...new Set(files), "src/data-import-worker.js", "assets/data/statistics.json", "data/source_metadata.json", "data/generated/admin.json", "data/generated/barangays/index.json"].map((path) => new Request(path, { cache: "reload" })));
+  await cache.addAll([...new Set(["./", ...files, "src/data-import-worker.js", "src/csv.js", "assets/vendor/xlsx-0.20.3.min.js", "assets/data/statistics.json", "data/source_metadata.json", "data/generated/admin.json", "data/generated/barangays/index.json"])].map((path) => new Request(path, { cache: "reload" })));
 })()));
 
 self.addEventListener("activate", (event) => event.waitUntil((async () => {

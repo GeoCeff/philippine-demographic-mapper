@@ -54,6 +54,28 @@ function consumeMapEditingClick(event) {
   return true;
 }
 
+function isMapNodeFocusable(node) {
+  return Boolean(node && !node.hidden && !node.disabled && node.isConnected !== false
+    && node.getAttribute?.("hidden") == null && node.getAttribute?.("aria-hidden") !== "true"
+    && !node.closest?.("[hidden]") && !node.closest?.("[inert]") && !node.closest?.('[aria-hidden="true"]')
+    && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0));
+}
+
+function focusEditedMapBoundary(code) {
+  const featureNodes = [...(el.mapSvg?.querySelectorAll?.(".map-feature") || [])];
+  const isFocusableFeature = (node) => Boolean(node.getAttribute?.("role") && isMapNodeFocusable(node));
+  const target = featureNodes.find((node) => node.getAttribute?.("data-code") === code && isFocusableFeature(node))
+    || featureNodes.find(isFocusableFeature);
+  if (!target) {
+    for (const node of featureNodes) if (node.getAttribute?.("tabindex") === "0") node.setAttribute("tabindex", "-1");
+    [el.fitMapButton, el.mapToolSelect].find(isMapNodeFocusable)?.focus?.();
+    return;
+  }
+  for (const node of featureNodes) if (node !== target && node.getAttribute?.("tabindex") === "0") node.setAttribute("tabindex", "-1");
+  target.setAttribute("tabindex", "0");
+  target.focus?.();
+}
+
 function applyMapEditingTool(feature, event) {
   const tool = mapEditing.tool;
   if (tool === "inspect") return false;
@@ -69,7 +91,7 @@ function applyMapEditingTool(feature, event) {
     setMapEditingTool(category ? "paint" : "inspect");
   }
   render();
-  if (event.type === "keydown") el.mapSvg.querySelector(`[data-code="${feature.code}"]`)?.focus();
+  if (event.type === "keydown") focusEditedMapBoundary(feature.code);
   return true;
 }
 
@@ -155,8 +177,20 @@ function syncMapEditingControls(features = getVisibleFeatures()) {
   for (const id of ["bulkAssignCategoryButton", "bulkClearCategoryButton"]) el[id].hidden = state.mapMode !== "categories";
   for (const id of ["bulkAssignCategoryButton", "bulkClearCategoryButton", "hideSelectedButton", "isolateSelectedButton", "restoreSelectedButton", "clearBulkSelectionButton"]) el[id].disabled = !selected || mapEditing.busy;
   el.bulkAssignCategoryButton.disabled ||= !state.categoryGroups.some((group) => group.id === workspaceUi.activeCategoryId);
-  el.showAllPlacesButton.disabled = !(state.hiddenCodes?.length || Array.isArray(state.isolatedCodes)) || mapEditing.busy;
-  if (el.showAllMapPlacesButton) { el.showAllMapPlacesButton.hidden = !(state.hiddenCodes?.length || Array.isArray(state.isolatedCodes)); el.showAllMapPlacesButton.disabled = mapEditing.busy; }
+  const hasHiddenOrIsolated = Boolean(state.hiddenCodes?.length || Array.isArray(state.isolatedCodes));
+  el.showAllPlacesButton.disabled = !hasHiddenOrIsolated || mapEditing.busy;
+  if (el.showAllMapPlacesButton) {
+    const wasFocused = !hasHiddenOrIsolated && !el.showAllMapPlacesButton.hidden
+      && typeof document !== "undefined" && document.activeElement === el.showAllMapPlacesButton;
+    el.showAllMapPlacesButton.hidden = !hasHiddenOrIsolated;
+    el.showAllMapPlacesButton.disabled = mapEditing.busy;
+    if (wasFocused) {
+      const featureNodes = [...(el.mapSvg?.querySelectorAll?.(".map-feature") || [])];
+      const fallback = [el.fitMapButton, el.mapToolSelect].find(isMapNodeFocusable)
+        || featureNodes.find((node) => node.getAttribute?.("role") && node.getAttribute?.("tabindex") === "0" && isMapNodeFocusable(node));
+      fallback?.focus?.();
+    }
+  }
   el.mapSvg.setAttribute("data-map-tool", mapEditing.tool);
   el.stopCategoryPaintButton.hidden = mapEditing.tool === "inspect";
   el.stopCategoryPaintButton.textContent = mapEditing.tool === "paint" ? "Stop painting" : "Inspect map";

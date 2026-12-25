@@ -63,7 +63,12 @@ function bindCategoryControls() {
     el.categoryGroupSelect.focus();
   });
   el.categoryPaintInput.addEventListener("change", () => { setCategoryPaint(el.categoryPaintInput.checked); render(); });
-  el.stopCategoryPaintButton.addEventListener("click", () => { if (typeof setMapEditingTool === "function") setMapEditingTool("inspect"); else setCategoryPaint(false); render(); });
+  el.stopCategoryPaintButton.addEventListener("click", () => {
+    if (typeof setMapEditingTool === "function") setMapEditingTool("inspect");
+    else setCategoryPaint(false);
+    render();
+    (el.mapToolSelect || el.fitMapButton)?.focus?.();
+  });
   el.assignCategoryButton.addEventListener("click", () => {
     if (assignPlaceCategory(state.selectedCode, el.selectedCategorySelect.value)) { render(); el.editStatus.textContent = "Category assigned. Statistics are unchanged."; }
   });
@@ -109,7 +114,7 @@ function bindWorkspaceEvents() {
   for (const id of ["controlsPanel", "panelHeading", "closeControlsButton", "taskTabs", "placeEditor", "panelBackdrop",
     "backToControlsButton", "openExportButton", "projectNameInput", "areaFilterInput", "areaHelp", "searchStatus", "mapStatus",
     "widerAreaButton", "boundaryDetailsButton", "boundaryDialog", "closeBoundaryDialogButton", "dataColumns",
-    "dataKindNotice", "importReviewDetails", "palettePreview", "classificationHelp", "thresholdsField", "binsField", "exportFormatSelect",
+    "dataKindNotice", "importReviewDetails", "palettePreview", "classificationHelp", "thresholdsField", "binsField", "exportFormatSelect", "exportFormatHelp", "batchFormatHelp", "batchScopesSelect", "batchExportButton",
     "downloadMapButton", "exportSizeSelect", "customExportSize", "replaceDataDialog", "replaceDialogText",
     "cancelReplaceButton", "saveBeforeReplaceButton", "confirmReplaceButton"]) el[id] = document.getElementById(id);
   for (const id of ["startChoices", "rateField", "labelSizeField", "legendDetails", "styleTemplateSelect"]) el[id] = document.getElementById(id);
@@ -164,7 +169,7 @@ function bindWorkspaceEvents() {
   el.confirmReplaceButton.addEventListener("click", () => el.replaceDataDialog.close("replace"));
   el.saveBeforeReplaceButton.addEventListener("click", () => { saveProject(); el.replaceDataDialog.close("replace"); });
   el.downloadMapButton.addEventListener("click", () => typeof downloadCurrentMap === "function" ? downloadCurrentMap() : el.exportFormatSelect.value === "svg" ? exportSvg() : exportPng());
-  el.exportFormatSelect.addEventListener("change", () => { el.downloadMapButton.textContent = `Download ${el.exportFormatSelect.value === "html" ? "web page" : el.exportFormatSelect.value.toUpperCase()}`; });
+  el.exportFormatSelect.addEventListener("change", syncExportFormatControls);
   el.exportSizeSelect.addEventListener("change", () => {
     const size = PAGE_SIZES[el.exportSizeSelect.value];
     if (size) [state.exportWidth, state.exportHeight] = size;
@@ -182,8 +187,41 @@ function bindWorkspaceEvents() {
     // An open styled dropdown handles its own keys; older browsers never deliver them here.
     if (window.CSS?.supports?.("selector(:open)") && document.querySelector("select:open")) return;
     if (el.boundaryDialog.open || el.replaceDataDialog.open || el.recoveryDialog?.open || el.newProjectDialog?.open) return;
-    if (event.key === "Escape" && (workspaceUi.categoryPaint || (typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect"))) { event.preventDefault(); if (typeof setMapEditingTool === "function") setMapEditingTool("inspect"); else setCategoryPaint(false); render(); return; }
-    if (event.key === "Escape" && layoutEditor.enabled) { event.preventDefault(); setLayoutEditMode(false); return; }
+    const isFocusableControl = (node) => Boolean(node && !node.hidden && !node.disabled && node.isConnected !== false
+      && node.getAttribute?.("hidden") == null && node.getAttribute?.("aria-hidden") !== "true"
+      && !node.closest?.("[hidden]") && !node.closest?.("[inert]") && !node.closest?.('[aria-hidden="true"]')
+      && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0));
+    if (event.key === "Escape" && (workspaceUi.categoryPaint || (typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect"))) {
+      event.preventDefault();
+      const active = document.activeElement;
+      const fromStopButton = active === el.stopCategoryPaintButton;
+      const focusedCode = active?.closest?.(".map-feature")?.getAttribute?.("data-code");
+      if (typeof setMapEditingTool === "function") setMapEditingTool("inspect"); else setCategoryPaint(false);
+      render();
+      if (fromStopButton) (el.mapToolSelect || el.fitMapButton)?.focus?.();
+      else if (focusedCode) {
+        const featureNodes = [...(el.mapSvg?.querySelectorAll?.(".map-feature") || [])];
+        const replacement = featureNodes.find((node) => node.getAttribute?.("data-code") === focusedCode && node.getAttribute?.("role") && isFocusableControl(node));
+        if (replacement) {
+          for (const node of featureNodes) if (node !== replacement && node.getAttribute?.("tabindex") === "0") node.setAttribute("tabindex", "-1");
+          replacement.setAttribute("tabindex", "0");
+          replacement.focus?.();
+        }
+      }
+      return;
+    }
+    if (event.key === "Escape" && layoutEditor.enabled) {
+      event.preventDefault();
+      const active = document.activeElement;
+      const needsFallback = !active || active === document.body || active.isConnected === false || Boolean(active.closest?.("[data-layout-item]"));
+      setLayoutEditMode(false);
+      if (!layoutEditor.enabled && needsFallback && (!document.activeElement || document.activeElement === document.body || document.activeElement === active || document.activeElement.isConnected === false)) {
+        const fallback = [el.arrangeMapButton, el.fitMapButton].find(isFocusableControl)
+          || [...(el.mapSvg?.querySelectorAll?.(".map-feature") || [])].find((node) => node.getAttribute?.("role") && node.getAttribute?.("tabindex") === "0" && isFocusableControl(node));
+        fallback?.focus?.();
+      }
+      return;
+    }
     if (event.key === "Escape" && workspaceUi.isOpen && window.matchMedia("(max-width: 900px)").matches) {
       event.preventDefault(); closeWorkspacePanel();
     } else if (event.key === "Escape" && workspaceUi.editorOpen) {
@@ -229,6 +267,101 @@ function bindThemePreference() {
   apply();
 }
 
+const PALETTE_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
+const PALETTE_MAX_COLORS = 32;
+
+function parsePaletteHexInput(value, { minColors = 2, maxColors = PALETTE_MAX_COLORS } = {}) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return { ok: false, error: minColors === 1 ? "Paste 1 to 32 hex colors (such as #fde0c2)." : `Paste ${minColors} to ${maxColors} hex colors (such as #fde0c2, #fd8d3c, #8c2d04).` };
+  }
+  if (raw.length > 10000) {
+    return { ok: false, error: `Input is too long. Paste up to ${maxColors} 6-digit hex colors.` };
+  }
+  const tokens = raw.split(/[\s,;]+/).filter(Boolean);
+  if (!tokens.length) {
+    return { ok: false, error: minColors === 1 ? "Paste 1 to 32 hex colors (such as #fde0c2)." : `Paste ${minColors} to ${maxColors} hex colors (such as #fde0c2, #fd8d3c, #8c2d04).` };
+  }
+  const colors = [];
+  for (const token of tokens) {
+    if (!PALETTE_COLOR_PATTERN.test(token)) {
+      const sample = token.length > 24 ? `${token.slice(0, 21)}…` : token;
+      return { ok: false, error: `Invalid color “${sample}”. Use 6-digit hex colors such as #fde0c2.` };
+    }
+    colors.push(token.toLowerCase());
+  }
+  if (colors.length > maxColors) {
+    return { ok: false, error: `Too many colors (${colors.length}). Use up to ${maxColors} hex colors.` };
+  }
+  if (colors.length < minColors) {
+    return { ok: false, error: `Enter at least ${minColors} hex ${minColors === 1 ? "color" : "colors"} for this color grouping.` };
+  }
+  return { ok: true, colors };
+}
+
+function formatPaletteHexText(colors) {
+  return (Array.isArray(colors) ? colors : []).filter((color) => typeof color === "string" && PALETTE_COLOR_PATTERN.test(color)).map((color) => color.toLowerCase()).join(", ");
+}
+
+function setPaletteWorkflowStatus(message, kind = "") {
+  if (!el.paletteWorkflowStatus) return;
+  el.paletteWorkflowStatus.textContent = message;
+  if (kind) el.paletteWorkflowStatus.dataset.state = kind;
+  else delete el.paletteWorkflowStatus.dataset.state;
+}
+
+async function copyPaletteHex() {
+  const rawColors = customizationScale?.colors?.length ? customizationScale.colors : typeof buildScale === "function" ? buildScale([], new Map()).colors : [];
+  const text = formatPaletteHexText(rawColors);
+  if (!text) {
+    setPaletteWorkflowStatus("No palette colors to copy.", "error");
+    return false;
+  }
+  const count = text.split(", ").length;
+  const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null;
+  if (!clipboard || typeof clipboard.writeText !== "function") {
+    setPaletteWorkflowStatus("Could not copy to clipboard. Select and copy the hex codes above.", "error");
+    return false;
+  }
+  try {
+    await clipboard.writeText(text);
+    setPaletteWorkflowStatus(`Copied ${count} hex ${count === 1 ? "color" : "colors"} to clipboard.`, "success");
+    return true;
+  } catch {
+    setPaletteWorkflowStatus("Could not copy to clipboard. Select and copy the hex codes above.", "error");
+    return false;
+  }
+}
+
+function applyPastedPalette() {
+  if (state.classification === "custom" && typeof parseThresholds === "function" && parseThresholds(state.customThresholds).length >= PALETTE_MAX_COLORS) {
+    el.palettePasteInput?.setAttribute("aria-invalid", "true");
+    setPaletteWorkflowStatus("Reduce custom break values to 31 or fewer to apply a custom palette.", "error");
+    return false;
+  }
+  const minColors = state.classification === "highlight" ? 1 : 2;
+  const parsed = parsePaletteHexInput(el.palettePasteInput?.value ?? "", { minColors, maxColors: PALETTE_MAX_COLORS });
+  if (!parsed.ok) {
+    el.palettePasteInput?.setAttribute("aria-invalid", "true");
+    setPaletteWorkflowStatus(parsed.error, "error");
+    return false;
+  }
+  el.palettePasteInput?.removeAttribute("aria-invalid");
+  if (typeof flushProjectSession === "function") flushProjectSession();
+  state.customColors = state.reverseColors ? [...parsed.colors].reverse() : [...parsed.colors];
+  render();
+  if (typeof queueProjectSession === "function") queueProjectSession();
+  const count = parsed.colors.length, noun = count === 1 ? "color" : "colors";
+  if (state.classification === "highlight" && count > 1) {
+    setPaletteWorkflowStatus(`Applied ${count} custom ${noun}. Highlight mode uses the first color (${parsed.colors[0]}). Undo restores the previous palette.`, "success");
+  } else if (state.reverseColors) {
+    setPaletteWorkflowStatus(`Applied ${count} custom ${noun} (reverse direction kept). Undo restores the previous palette.`, "success");
+  } else {
+    setPaletteWorkflowStatus(`Applied ${count} custom ${noun}. Undo restores the previous palette.`, "success");
+  }
+  return true;
+}
+
 function bindCustomizationControls() {
   const fields = [
     ["reverseColorsInput", "reverseColors", "boolean"],
@@ -245,7 +378,8 @@ function bindCustomizationControls() {
   const ids = [...fields.map(([id]) => id), "legendScaleOutput", "legendOpacityOutput", "legendMissingOptions",
     "legendClassControls", "classControlsStatus", "resetClassStylesButton", "layoutTextScaleOutput", "layoutItemSelect",
     "layoutXInput", "layoutYInput", "layoutPresetSelect", "applyLayoutPresetButton", "resetLayoutButton", "layoutPositionHelp",
-    "arrangeMapButton", "layoutEditStatus"];
+    "arrangeMapButton", "layoutEditStatus",
+    "paletteHexStrip", "copyPaletteButton", "palettePasteInput", "palettePasteHelp", "applyPaletteButton", "paletteWorkflowStatus"];
   ids.forEach((id) => { el[id] = document.getElementById(id); });
   fields.forEach(([id, key, type, min, max]) => {
     el[id].addEventListener("change", () => {
@@ -278,8 +412,13 @@ function bindCustomizationControls() {
   el.resetClassStylesButton.addEventListener("click", () => {
     state.customColors = [];
     state.legendLabels = [];
+    el.palettePasteInput?.removeAttribute("aria-invalid");
+    setPaletteWorkflowStatus("Palette reset to the selected preset.", "success");
     render();
   });
+  el.copyPaletteButton.addEventListener("click", copyPaletteHex);
+  el.applyPaletteButton.addEventListener("click", () => { applyPastedPalette(); });
+  el.palettePasteInput.addEventListener("input", () => { el.palettePasteInput.removeAttribute("aria-invalid"); });
   el.layoutItemSelect.addEventListener("change", () => {
     selectLayoutItem(el.layoutItemSelect.value);
     syncLayoutControls();
@@ -323,6 +462,35 @@ function renderCustomizationControls(features, join) {
     swatch.setAttribute("style", `background-color:${color}`);
     return swatch;
   }));
+  if (el.paletteHexStrip) {
+    const validColors = customizationScale.colors.filter((color) => typeof color === "string" && PALETTE_COLOR_PATTERN.test(color)).map((color) => color.toLowerCase());
+    el.paletteHexStrip.replaceChildren(...validColors.map((color) => {
+      const chip = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+      chip.setAttribute("class", "palette-hex-chip");
+      chip.setAttribute("role", "listitem");
+      const swatch = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+      swatch.setAttribute("class", "palette-hex-swatch");
+      swatch.setAttribute("aria-hidden", "true");
+      swatch.setAttribute("style", `background-color:${color}`);
+      const code = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+      code.setAttribute("class", "palette-hex-code");
+      code.textContent = color;
+      chip.appendChild(swatch);
+      chip.appendChild(code);
+      return chip;
+    }));
+  }
+  if (el.copyPaletteButton) {
+    el.copyPaletteButton.disabled = !customizationScale.colors.some((color) => typeof color === "string" && PALETTE_COLOR_PATTERN.test(color));
+  }
+  if (el.palettePasteHelp) {
+    const tooManyBreaks = state.classification === "custom" && typeof parseThresholds === "function" && parseThresholds(state.customThresholds).length >= PALETTE_MAX_COLORS;
+    el.palettePasteHelp.textContent = tooManyBreaks
+      ? "Reduce custom break values to 31 or fewer to apply pasted palette colors."
+      : state.classification === "highlight"
+        ? "Use 6-digit hex colors separated by commas or spaces (1 to 32; highlight mode uses the first). Nothing changes until you click Apply palette."
+        : "Use 6-digit hex colors separated by commas or spaces (2 to 32). Nothing changes until you click Apply palette.";
+  }
   // ponytail: edit up to 32 classes here; paginate this form if larger scales need individual controls.
   const editable = customizationScale.colors.length <= 32;
   el.classControlsStatus.textContent = editable
@@ -370,8 +538,14 @@ function syncLayoutControls(forcePosition = false) {
   el.resetLayoutButton.disabled = !Object.keys(state.layoutPositions || {}).length;
 }
 
+function dismissStartChoices() {
+  workspaceUi.startDismissed = true;
+  if (el.startChoices) el.startChoices.hidden = true;
+}
+
 function setActivePanel(name, { open = true, focus = false } = {}) {
   if (!["places", "data", "appearance", "design", "export"].includes(name)) return;
+  if (open && name !== "places") dismissStartChoices();
   if (!workspaceUi.isOpen) workspaceUi.returnFocus = document.activeElement;
   if (name === "appearance" && typeof inspectorActive === "function" && inspectorActive()) {
     // Studio always shows the style beside the map, so asking for it only puts the place card away.
@@ -510,6 +684,23 @@ function filterAreaOptions() {
   index.lastQuery = query;
 }
 
+function syncExportFormatControls() {
+  if (!el.exportFormatSelect) return;
+  const format = el.exportFormatSelect.value || "png", html = format === "html";
+  el.downloadMapButton.textContent = `Download ${html ? "web page" : format.toUpperCase()}`;
+  if (el.exportFormatHelp) el.exportFormatHelp.textContent = ({
+    png: `Best for slides, docs and sharing. Background is currently ${state.transparent ? "transparent" : "solid"} (depends on your map settings).`,
+    jpeg: "Best for smaller photo-style files and web uploads. Always uses a solid background color.",
+    svg: "Best for print, reports and design tools. Vector shapes and text scale sharply at any size.",
+    html: "Best for sharing hover details, zoom and a data table in one file. Opens offline in any browser; exports one map at a time."
+  })[format] || "";
+  if (el.batchFormatHelp) el.batchFormatHelp.textContent = html
+    ? "Not available for Interactive web page. Choose PNG, JPEG or SVG above to download an area ZIP; web pages export one map at a time."
+    : `Uses ${format === "svg" ? "SVG" : format.toUpperCase()} selected above. One map per area, saved in a single ZIP.`;
+  if (typeof syncExportBusyState === "function") syncExportBusyState();
+  else if (el.batchExportButton && el.batchScopesSelect) el.batchExportButton.disabled = html || !el.batchScopesSelect.children.length;
+}
+
 function renderWorkspace(join, features) {
   syncCategoryControls(features);
   if (document.activeElement !== el.projectNameInput) el.projectNameInput.value = state.projectName;
@@ -533,6 +724,7 @@ function renderWorkspace(join, features) {
   el.rateField.hidden = state.mapMode === "categories";
   el.labelSizeField.hidden = state.labelMode === "none";
   el.legendDetails.hidden = !state.showMapLegend;
+  syncExportFormatControls();
   const size = Object.entries(PAGE_SIZES).find(([, [width, height]]) => width === state.exportWidth && height === state.exportHeight)?.[0] || "custom";
   if (el.exportSizeSelect.value !== "custom" || size === "custom") el.exportSizeSelect.value = size;
   el.customExportSize.hidden = el.exportSizeSelect.value !== "custom";

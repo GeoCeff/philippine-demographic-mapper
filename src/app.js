@@ -194,7 +194,7 @@ function bindEvents() {
   el.downloadTemplateButton.addEventListener("click", () => {
     const features = [...new Map(getVisibleFeatures().map((feature) => [feature.code, feature])).values()];
     const rows = features.map((feature) => ({ psgc_code: feature.code, name: feature.name, value: "", label: "" }));
-    downloadBlob(new Blob([rowsToCsv(["psgc_code", "name", "value", "label"], rows)], { type: "text/csv;charset=utf-8" }), `${slugify(getScope().name)}-${state.level}-template.csv`);
+    downloadBlob(new Blob([rowsToCsv(["psgc_code", "name", "value", "label"], rows, { spreadsheetSafe: true })], { type: "text/csv;charset=utf-8" }), `${slugify(getScope().name)}-${state.level}-template.csv`);
   });
   for (const [id, key] of [["labelModeSelect", "labelMode"], ["labelColumnSelect", "labelColumn"], ["statisticLabelInput", "statisticLabel"]]) {
     el[id].addEventListener(id === "statisticLabelInput" ? "input" : "change", () => { state[key] = el[id].value; render(); });
@@ -423,12 +423,72 @@ function syncControls(join = buildJoin(), visibleFeatures = getVisibleFeatures()
   el.contrastNote.textContent = contrastWarning();
 }
 
+const CITY_ADMIN_TYPES = new Set(["component_city", "highly_urbanized_city", "independent_component_city"]);
+const geographyAliasCache = new WeakMap();
+const EMPTY_GEOGRAPHY_ALIASES = Object.freeze([]);
+
+function normalizeGeographySearchKey(value) {
+  return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function geographyNameAliases(feature) {
+  const canCache = feature !== null && typeof feature === "object";
+  const name = feature?.name;
+  const level = feature?.level;
+  const adminType = feature?.adminType;
+  const cacheableMeta = canCache
+    && (name === null || (typeof name !== "object" && typeof name !== "function"))
+    && (level === null || (typeof level !== "object" && typeof level !== "function"))
+    && (adminType === null || (typeof adminType !== "object" && typeof adminType !== "function"));
+  if (cacheableMeta) {
+    const cached = geographyAliasCache.get(feature);
+    if (cached && Object.is(cached.name, name) && Object.is(cached.level, level) && Object.is(cached.adminType, adminType)) {
+      return cached.aliases;
+    }
+  }
+  const official = normalizeGeographySearchKey(name);
+  let aliases;
+  if (!official) {
+    aliases = EMPTY_GEOGRAPHY_ALIASES;
+  } else if (level !== "city") {
+    aliases = Object.freeze([official]);
+  } else {
+    const next = new Set([official]);
+    const cityPrefix = /^city of (.+)$/.exec(official);
+    const citySuffix = /^(.+) city$/.exec(official);
+    const muniPrefix = /^municipality of (.+)$/.exec(official);
+    const isCity = Boolean(cityPrefix || citySuffix || CITY_ADMIN_TYPES.has(adminType));
+    const isMunicipality = Boolean(muniPrefix || adminType === "municipality");
+    const base = cityPrefix?.[1] || citySuffix?.[1] || muniPrefix?.[1] || official;
+    if (base) {
+      if (isCity && !/\bcity\b/.test(base)) {
+        next.add(base);
+        next.add(`city of ${base}`);
+        next.add(`${base} city`);
+      } else if (isMunicipality && !/\bmunicipality\b/.test(base)) {
+        next.add(base);
+        next.add(`municipality of ${base}`);
+      }
+    }
+    aliases = Object.freeze([...next]);
+  }
+  if (cacheableMeta) geographyAliasCache.set(feature, { name, level, adminType, aliases });
+  return aliases;
+}
+
+function matchesGeographySearch(feature, codeQuery, nameQuery) {
+  return feature.code.toLowerCase().includes(codeQuery)
+    || (Boolean(nameQuery) && geographyNameAliases(feature).some((alias) => alias.includes(nameQuery)));
+}
+
 function selectSearchedGeography() {
-  const query = el.geographySearchInput.value.trim().toLowerCase();
+  const raw = el.geographySearchInput.value;
+  const codeQuery = raw.trim().toLowerCase();
+  const nameQuery = normalizeGeographySearchKey(raw);
   const features = getAdminFeatures();
-  let feature = features.find((item) => item.code.toLowerCase() === query);
-  if (!feature) {
-    const matches = [...new Map(features.filter((item) => item.name.toLowerCase() === query).map((item) => [item.code, item])).values()];
+  let feature = codeQuery ? features.find((item) => item.code.toLowerCase() === codeQuery) : undefined;
+  if (!feature && nameQuery) {
+    const matches = [...new Map(features.filter((item) => geographyNameAliases(item).includes(nameQuery)).map((item) => [item.code, item])).values()];
     if (matches.length > 1) {
       const message = "Several places share this name. Choose a place code from the suggestions.";
       el.densityNote.textContent = message;
@@ -457,16 +517,21 @@ function scopeIdForFeature(feature) {
 }
 
 function updateGeographySuggestions() {
-  const query = el.geographySearchInput.value.trim().toLowerCase();
+  const raw = el.geographySearchInput.value;
+  const codeQuery = raw.trim().toLowerCase();
+  const nameQuery = normalizeGeographySearchKey(raw);
   const seen = new Set(), matches = [];
   for (const feature of getAdminFeatures()) {
-    if (seen.has(feature.code) || (query ? !`${feature.code} ${feature.name}`.toLowerCase().includes(query) : !featureMatchesLevel(feature, state.level))) continue;
+    const matchesQuery = codeQuery
+      ? matchesGeographySearch(feature, codeQuery, nameQuery)
+      : featureMatchesLevel(feature, state.level);
+    if (seen.has(feature.code) || !matchesQuery) continue;
     seen.add(feature.code);
     matches.push(feature);
     if (matches.length >= 80) break;
   }
   el.geographyOptions.innerHTML = matches.map((feature) => `<option value="${escapeAttr(feature.code)}">${escapeHtml(feature.name)} · ${escapeHtml(placeTypeLabel(feature))} · ${escapeHtml(featurePath(feature))}</option>`).join("");
-  if (el.searchStatus) el.searchStatus.textContent = query && !matches.length ? "No results in the available places. Open an area to load its barangays." : "";
+  if (el.searchStatus) el.searchStatus.textContent = codeQuery && !matches.length ? "No results in the available places. Open an area to load its barangays." : "";
 }
 
 function syncColumnSelect(select, selected) {
@@ -999,6 +1064,9 @@ function selectLayoutItem(id, keep = false) {
 
 function setLayoutEditMode(enabled) {
   if (layoutEditor.design && !enabled && workspaceUi.activePanel === "design") { selectLayoutItem(""); return; }
+  const wasEnabled = layoutEditor.enabled;
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  const onLayoutItem = Boolean(active?.closest?.("[data-layout-item]")) && (!el.mapSvg?.contains || el.mapSvg.contains(active));
   layoutEditor.design = false;
   if (enabled && typeof mapEditing !== "undefined" && mapEditing.tool !== "inspect") setMapEditingTool("inspect");
   if (enabled && workspaceUi.categoryPaint) setCategoryPaint(false);
@@ -1015,6 +1083,15 @@ function setLayoutEditMode(enabled) {
   }
   syncLayoutControls();
   if (layoutEditor.enabled) el.mapSvg.querySelector(`[data-layout-item="${layoutEditor.selected}"]`)?.focus?.();
+  else if (wasEnabled && onLayoutItem) {
+    const isVisible = (node) => Boolean(node && !node.hidden && !node.disabled && node.isConnected !== false
+      && node.getAttribute?.("hidden") == null && node.getAttribute?.("aria-hidden") !== "true"
+      && !node.closest?.("[hidden]") && !node.closest?.("[inert]") && !node.closest?.('[aria-hidden="true"]')
+      && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0));
+    const fallback = [el.arrangeMapButton, el.fitMapButton].find(isVisible)
+      || [...(el.mapSvg?.querySelectorAll?.(".map-feature") || [])].find((node) => node.getAttribute?.("role") && node.getAttribute?.("tabindex") === "0" && isVisible(node));
+    fallback?.focus?.();
+  }
 }
 
 function moveLayoutItem(id, position) {

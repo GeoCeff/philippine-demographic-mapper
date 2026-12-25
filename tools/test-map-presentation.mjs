@@ -151,4 +151,186 @@ assert.equal(printPath.getAttribute("fill"), "url(#print-map-category-pattern-gr
 assert.equal(printPath.getAttribute("clip-path"), "url(#print-map-map-viewport-clip)");
 assert.equal(printUse.getAttribute("href"), "#print-map-category-pattern-group-3");
 assert.equal(printUse.getAttribute("style"), "filter:url(https://example.test/filter.svg#external)");
+el.batchScopesSelect.replaceChildren = function (...items) { this.children = items; };
+el.batchTypeSelect = { value: "province" };
+el.batchExportButton = { disabled: false };
+el.exportFormatSelect.value = "html";
+context.syncBatchScopeOptions();
+assert.equal(el.batchExportButton.disabled, true, "batch export button must stay disabled for interactive HTML");
+await context.exportScopeBatch();
+assert.match(el.exportStatus.textContent, /PNG, JPEG or SVG.*one at a time/i, "batch export must still guard interactive HTML before running");
+assert.equal(JSON.stringify(state), before);
+assert.equal(el.batchProgressDialog.open, false);
+el.exportFormatSelect.value = "svg";
+context.syncBatchScopeOptions();
+assert.equal(el.batchExportButton.disabled, false, "switching back to SVG must re-enable batch export when scopes exist");
+const previousGetScopes = context.getScopes;
+context.getScopes = () => [];
+context.syncBatchScopeOptions();
+assert.equal(el.batchExportButton.disabled, true, "batch export must stay disabled when no matching scopes exist");
+context.getScopes = previousGetScopes;
+
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+};
+const prevExportFns = {
+  exportPng: context.exportPng,
+  exportJpeg: context.exportJpeg,
+  exportSvg: context.exportSvg,
+  exportInteractive: context.exportInteractive,
+  flushProjectSession: context.flushProjectSession
+};
+const prevDownloadButton = el.downloadMapButton;
+const prevBatchButton = el.batchExportButton;
+const prevBatchChildren = [...el.batchScopesSelect.children];
+const prevFormat = el.exportFormatSelect.value;
+try {
+  el.downloadMapButton = node("button");
+  el.downloadMapButton.disabled = false;
+  el.batchExportButton = { disabled: false };
+  el.batchScopesSelect.replaceChildren(node("option"));
+  for (const [format, fnName] of [["png", "exportPng"], ["jpeg", "exportJpeg"], ["svg", "exportSvg"], ["html", "exportInteractive"]]) {
+    const pending = deferred();
+    let count = 0;
+    context[fnName] = () => { count++; return pending.promise; };
+    el.exportFormatSelect.value = format;
+    const first = context.downloadCurrentMap();
+    const second = context.downloadCurrentMap();
+    assert.equal(count, 1, `duplicate ${format} click must not start a second export`);
+    assert.equal(el.downloadMapButton.disabled, true, `${format} export must disable download button while in flight`);
+    assert.equal(el.downloadMapButton.getAttribute("aria-busy"), "true", `${format} export must mark download button aria-busy while in flight`);
+    assert.equal(el.batchExportButton.disabled, true, `${format} export must disable batch export while in flight`);
+    context.syncBatchScopeOptions();
+    assert.equal(el.batchExportButton.disabled, true, `syncBatchScopeOptions must keep batch export disabled during ${format} export`);
+    await context.exportScopeBatch();
+    assert.equal(el.batchProgressDialog.open, false, `batch export must not overlap with in-flight ${format} export`);
+    assert.equal(vm.runInContext("batchExportJob", context), null);
+    pending.resolve();
+    await Promise.all([first, second]);
+    assert.equal(el.downloadMapButton.disabled, false, `${format} export must re-enable download button in finally`);
+    assert.equal(el.downloadMapButton.getAttribute("aria-busy"), null, `${format} export must clear aria-busy in finally`);
+    assert.equal(el.batchExportButton.disabled, format === "html", `${format} export must restore batch button state in finally`);
+  }
+
+  const failing = deferred();
+  let svgCount = 0;
+  context.exportSvg = () => { svgCount++; return failing.promise; };
+  el.exportFormatSelect.value = "svg";
+  const rejected = context.downloadCurrentMap();
+  assert.equal(el.downloadMapButton.disabled, true);
+  assert.equal(el.downloadMapButton.getAttribute("aria-busy"), "true");
+  assert.equal(el.batchExportButton.disabled, true);
+  failing.reject(new Error("Synthetic single export failure"));
+  await assert.rejects(rejected, /Synthetic single export failure/);
+  assert.equal(el.downloadMapButton.disabled, false, "rejected single export must recover download button");
+  assert.equal(el.downloadMapButton.getAttribute("aria-busy"), null, "rejected single export must clear aria-busy");
+  assert.equal(el.batchExportButton.disabled, false, "rejected single export must restore batch button");
+  const retry = deferred();
+  context.exportSvg = () => { svgCount++; return retry.promise; };
+  const retried = context.downloadCurrentMap();
+  retry.resolve();
+  await retried;
+  assert.equal(svgCount, 2, "single export must work again after a rejected run");
+
+  const batchGate = deferred();
+  let blockedSvgCalls = 0;
+  context.exportSvg = () => { blockedSvgCalls++; return Promise.resolve(); };
+  context.flushProjectSession = () => batchGate.promise;
+  el.exportFormatSelect.value = "svg";
+  const batchPromise = context.exportScopeBatch();
+  assert.equal(el.batchProgressDialog.open, true);
+  assert.equal(el.downloadMapButton.disabled, true, "batch export must disable single download button");
+  assert.equal(el.downloadMapButton.getAttribute("aria-busy"), "true", "batch export must mark single download button aria-busy");
+  assert.equal(el.batchExportButton.disabled, true, "batch export must disable batch button while running");
+  await context.downloadCurrentMap();
+  assert.equal(blockedSvgCalls, 0, "single export must not overlap with an active batch export");
+  vm.runInContext("batchExportJob.abort()", context);
+  batchGate.resolve();
+  await batchPromise;
+  assert.match(el.exportStatus.textContent, /cancelled/, "batch cancellation message must be preserved");
+  assert.equal(JSON.stringify(state), before);
+  assert.equal(el.batchProgressDialog.open, false);
+  assert.equal(el.downloadMapButton.disabled, false, "batch cancellation must recover download button");
+  assert.equal(el.downloadMapButton.getAttribute("aria-busy"), null, "batch cancellation must clear aria-busy");
+  assert.equal(el.batchExportButton.disabled, false, "batch cancellation must restore batch button");
+  await context.downloadCurrentMap();
+  assert.equal(blockedSvgCalls, 1, "single export must resume working after batch cancellation");
+} finally {
+  context.exportPng = prevExportFns.exportPng;
+  context.exportJpeg = prevExportFns.exportJpeg;
+  context.exportSvg = prevExportFns.exportSvg;
+  if (prevExportFns.exportInteractive === undefined) delete context.exportInteractive;
+  else context.exportInteractive = prevExportFns.exportInteractive;
+  context.flushProjectSession = prevExportFns.flushProjectSession;
+  el.downloadMapButton = prevDownloadButton;
+  el.batchExportButton = prevBatchButton;
+  el.batchScopesSelect.replaceChildren(...prevBatchChildren);
+  el.exportFormatSelect.value = prevFormat;
+}
+
+{
+  // Match-issues CSV exports must neutralize formula-like headers/cells with an apostrophe (')
+  // while keeping negative numbers unprefixed, CSV quoting intact, and raw imported state unchanged.
+  const prevState = {
+    projectName: state.projectName,
+    level: state.level,
+    columns: state.columns,
+    importedRows: state.importedRows
+  };
+  const prevBuildJoin = context.buildJoin;
+  const prevGetScope = context.getScope;
+  const prevDownloadBlob = context.downloadBlob;
+  try {
+    state.projectName = "Issue Export Check";
+    state.level = "region";
+    state.columns = ["=hdr", "note", "amount", "ctrl", "quoted"];
+    state.importedRows = [{
+      "=hdr": "=1+1",
+      note: "+1+2",
+      amount: "-12.5",
+      ctrl: "\t=1+1",
+      quoted: '=NOTE("a","b")'
+    }];
+    const rawSnapshot = JSON.stringify({ columns: state.columns, importedRows: state.importedRows });
+    context.buildJoin = () => ({
+      issueRows: [{
+        type: "unmatched",
+        status: "Unmatched",
+        severity: "error",
+        rowNumber: 1,
+        code: "",
+        inputName: "=1+1",
+        valueText: "-12.5",
+        matchedName: "",
+        detail: "\u00A0-1+2",
+        row: state.importedRows[0]
+      }]
+    });
+    context.getScope = () => ({ name: "Philippines" });
+    let issueDownload = null;
+    context.downloadBlob = (blob, name) => { issueDownload = { blob, name }; };
+    context.exportImportIssues();
+    assert.equal(issueDownload.name, "issue-export-check-match-issues.csv");
+    const csvText = await issueDownload.blob.text();
+    const parsed = context.parseCsv(csvText);
+    assert(parsed.columns.includes("'=hdr"), "match-issues download must prefix formula-like user headers");
+    assert.equal(parsed.rows[0]._input_name, "'=1+1");
+    assert.equal(parsed.rows[0]._value, "-12.5", "match-issues download must preserve negative numeric strings");
+    assert.equal(parsed.rows[0]._detail, "'\u00A0-1+2", "match-issues download must neutralize leading non-breaking space before formula sign");
+    assert.equal(parsed.rows[0]["'=hdr"], "'=1+1");
+    assert.equal(parsed.rows[0].note, "'+1+2");
+    assert.equal(parsed.rows[0].amount, "-12.5");
+    assert.equal(parsed.rows[0].ctrl, "'\t=1+1");
+    assert.equal(parsed.rows[0].quoted, "'=NOTE(\"a\",\"b\")");
+    assert.equal(JSON.stringify({ columns: state.columns, importedRows: state.importedRows }), rawSnapshot, "match-issues export must not mutate imported state");
+  } finally {
+    Object.assign(state, prevState);
+    context.buildJoin = prevBuildJoin;
+    context.getScope = prevGetScope;
+    context.downloadBlob = prevDownloadBlob;
+  }
+}
+
 console.log("Presentation passed: patterns, legend columns/order, actual-geometry inset, zero callouts, safe projects, PNG/JPEG, valid ZIP records and batch success/error/cancel restoration");

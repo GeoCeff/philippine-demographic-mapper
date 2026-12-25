@@ -474,12 +474,25 @@ assert.deepEqual(savedPositions(), beforeResizeCancel, "resizing must discard th
 
 emit(el.mapSvg, "pointerdown", { target: item("legend"), pointerId: 65, clientX: 300, clientY: 250 });
 emit(el.mapSvg, "pointermove", { pointerId: 65, clientX: 340, clientY: 280 });
+const prevArrangeBtn = el.arrangeMapButton, prevFitBtn = el.fitMapButton;
+el.arrangeMapButton = Object.assign(node("button"), { hidden: false, disabled: false, isConnected: true });
+el.fitMapButton = Object.assign(node("button"), { hidden: false, disabled: false, isConnected: true });
+item("legend").focus();
 const escape = emit(el.mapSvg, "keydown", { target: item("legend"), key: "Escape" });
 assert(escape.defaultPrevented && escape.propagationStopped, "Escape must close layout editing without also opening another keyboard action");
 assert(!layoutEditor.enabled);
+assert.equal(document.activeElement, el.arrangeMapButton, "exiting Arrange via Escape on a layout item must restore focus to Arrange map");
 assert.deepEqual(savedPositions(), beforeResizeCancel, "leaving arrangement must roll back an unfinished drag");
 emit(el.mapSvg, "pointermove", { pointerId: 65, clientX: 700, clientY: 400 });
 assert.deepEqual(savedPositions(), beforeResizeCancel);
+context.setLayoutEditMode(true);
+el.arrangeMapButton.hidden = true;
+item("legend").focus();
+emit(el.mapSvg, "keydown", { target: item("legend"), key: "Escape" });
+assert(!layoutEditor.enabled);
+assert.equal(document.activeElement, el.fitMapButton, "when Arrange map is hidden, exiting Arrange via Escape must fall back to Fit map");
+el.arrangeMapButton = prevArrangeBtn;
+el.fitMapButton = prevFitBtn;
 context.setLayoutEditMode(true);
 context.moveLayoutItem("legend", { x: 0.08, y: 0.15 });
 const beforeRenderCancel = savedPositions();

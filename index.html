@@ -171,7 +171,12 @@
                 <label id="importCombineField" class="field" hidden><span>This file has smaller places than your map</span><select id="importCombineSelect" data-import-setting="combine"><option value="none">Match only this map level</option><option value="sum">Add them up (counts only, not rates or percentages)</option></select></label>
                 <label id="importCategoryField" class="field"><span>Category names column</span><select id="importCategorySelect" data-import-setting="categoryColumn"></select></label>
                 <label class="field"><span>Repeated matched places</span><select id="importDuplicateSelect" data-import-setting="duplicates"><option value="exclude">Exclude all repeated places</option><option value="first">Keep the first row (explicit choice)</option><option value="last">Keep the last row (explicit choice)</option></select></label>
-                <p id="pendingImportSummary" class="note" role="status"></p>
+                <div class="import-review-overview">
+                  <dl id="pendingImportMetrics" class="import-review-summary" aria-label="Import row counts"></dl>
+                  <p id="pendingImportSummary" class="visually-hidden" role="status"></p>
+                  <p id="pendingImportDetails" class="note import-review-details"></p>
+                </div>
+                <label class="field"><span>Show review rows</span><select id="importReviewFilter"><option value="all">All rows</option><option value="excluded">Excluded rows</option><option value="ready">Ready rows</option></select></label>
                 <div id="pendingImportRows" class="data-table-scroll" tabindex="0" aria-label="Import review table"></div>
                 <div class="export-grid"><button id="importReviewPrevious" type="button">Previous rows</button><button id="importReviewNext" type="button">Next rows</button></div>
                 <label id="acknowledgeSkippedField" class="toggle"><input id="acknowledgeSkippedInput" type="checkbox"><span>I reviewed the excluded rows and want to apply the remaining matches.</span></label>
@@ -268,6 +273,14 @@
                 <div id="bubbleDataField" class="field-group" hidden><label class="field"><span>Circles show</span><select id="bubbleDataSelect"></select></label><p id="bubbleDataStatus" class="note" role="status"></p></div>
                 <label class="field"><span>Color palette</span><select id="paletteSelect"></select></label>
                 <div id="palettePreview" class="palette-preview" aria-hidden="true"></div>
+                <div class="palette-workflow" aria-label="Reusable palette colors">
+                  <div id="paletteHexStrip" class="palette-hex-strip" role="list" aria-label="Current palette hex colors"></div>
+                  <button id="copyPaletteButton" type="button">Copy hex colors</button>
+                  <label class="field"><span>Paste hex colors</span><textarea id="palettePasteInput" rows="2" maxlength="2000" spellcheck="false" autocomplete="off" placeholder="#fde0c2, #fd8d3c, #8c2d04" aria-describedby="palettePasteHelp paletteWorkflowStatus"></textarea></label>
+                  <p id="palettePasteHelp" class="note">Use 6-digit hex colors separated by commas or spaces (2 to 32). Nothing changes until you click Apply palette.</p>
+                  <button id="applyPaletteButton" type="button">Apply palette</button>
+                  <p id="paletteWorkflowStatus" class="note palette-workflow-status" role="status" aria-live="polite"></p>
+                </div>
                 <div id="ownColors" class="own-colors" role="group" aria-label="Your own colors"><span>Your own colors</span><input type="color" aria-label="Lowest"><input type="color" aria-label="Middle"><input type="color" aria-label="Highest"></div>
                 <label class="toggle"><input id="reverseColorsInput" type="checkbox"><span>Reverse colors</span></label>
               </div>
@@ -419,7 +432,8 @@
             <section id="panel-export" class="task-panel" role="tabpanel" aria-labelledby="tab-export" tabindex="0" hidden>
               <p class="note">Pan and zoom to frame your map.</p>
               <label class="toggle"><input id="pagePreviewInput" type="checkbox"><span>Preview export page</span></label>
-              <label class="field"><span>Format</span><select id="exportFormatSelect"><option value="png">PNG image</option><option value="jpeg">JPEG image · solid background</option><option value="svg">SVG vector image</option><option value="html">Interactive web page</option></select></label>
+              <label class="field"><span>Format</span><select id="exportFormatSelect" aria-describedby="exportFormatHelp"><option value="png">PNG image</option><option value="jpeg">JPEG image · solid background</option><option value="svg">SVG vector image</option><option value="html">Interactive web page</option></select></label>
+              <p id="exportFormatHelp" class="note">Best for slides, docs and sharing. Background is currently solid (depends on your map settings).</p>
               <label class="field"><span>Size</span><select id="exportSizeSelect"></select></label>
               <div id="customExportSize" class="export-grid" hidden>
                 <label class="field"><span>Width in pixels</span><input id="exportWidthInput" type="number" min="640" max="5000" step="10" value="1600"></label>
@@ -427,16 +441,17 @@
               </div>
               <button id="downloadMapButton" class="primary-button full-width" type="button">Download PNG</button>
               <button id="printMapButton" type="button">Print / Save as PDF…</button>
-              <p class="note">For a PDF, choose Save as PDF in the print dialog. JPEG always includes the background color. An interactive web page has hover details, zoom and a data table in one file.</p>
+              <p class="note">For a fixed PDF copy, choose Save as PDF in the print dialog. PDF, image and web page exports cannot be reopened for editing.</p>
               <p id="exportStatus" class="note" role="status"></p>
               <details class="more-options"><summary>Batch export areas</summary><div class="disclosure-content">
                 <p class="note">Exports the current map level for each selected area into one ZIP, fitted to each area. Hidden/isolation settings still apply. Your current map is restored on completion or cancel.</p>
                 <label class="field"><span>Area type</span><select id="batchTypeSelect"><option value="province">Provinces / independent cities</option><option value="city">Cities / municipalities</option><option value="region">Regions</option></select></label>
                 <label class="field"><span>Areas to export</span><select id="batchScopesSelect" multiple size="6" aria-describedby="batchSelectionHelp"></select></label>
                 <p id="batchSelectionHelp" class="note">Use Ctrl/Command to choose several areas, or Shift for a range. Maximum 100 areas and 128 MB per ZIP.</p>
-                <button id="batchExportButton" type="button">Download area ZIP</button>
+                <p id="batchFormatHelp" class="note">Uses PNG selected above. One map per area, saved in a single ZIP.</p>
+                <button id="batchExportButton" type="button" aria-describedby="batchFormatHelp">Download area ZIP</button>
               </div></details>
-              <p class="note">To keep editing later, choose File, then Save project file.</p>
+              <p class="note">To keep editing this map later, choose File → Save project file (.json).</p>
             </section>
 
             <section id="placeEditor" class="task-panel place-editor" aria-label="Selected place" hidden>
@@ -550,12 +565,17 @@
       <ul id="placeUpdateReview"></ul>
       <form method="dialog" class="dialog-actions"><button class="primary-button" type="submit">OK</button></form>
     </dialog>
-    <dialog id="localMapsDialog" aria-labelledby="localMapsTitle">
-      <h2 id="localMapsTitle">My maps</h2>
-      <p class="note">These maps are stored only in this browser. Clearing browser data deletes them. Use File → Save project file to download a copy you can keep or share.</p>
-      <p id="localMapsStatus" class="note" role="status"></p>
-      <ul id="localMapsList" class="local-maps"></ul>
-      <div class="dialog-actions"><button id="closeLocalMapsButton" type="button">Close</button><button id="saveLocalMapButton" class="primary-button" type="button">Save this map here</button></div>
+    <dialog id="localMapsDialog" class="library-dialog" aria-labelledby="localMapsTitle" aria-describedby="localMapsNote">
+      <h2 id="localMapsTitle" tabindex="-1" autofocus>My maps</h2>
+      <p id="localMapsNote" class="note">Kept only in this browser. Clearing browser data deletes them, so download the JSON of any map you need to keep or share.</p>
+      <div id="localMapsTools" class="library-tools" role="search" aria-label="Saved maps" hidden>
+        <label class="library-search"><span class="visually-hidden">Search saved maps by name</span><input id="localMapsSearch" type="search" placeholder="Search by name" autocomplete="off"></label>
+        <label class="library-sort"><span>Sort</span><select id="localMapsSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name</option></select></label>
+      </div>
+      <p id="localMapsCount" class="library-count" role="status"></p>
+      <ul id="localMapsList" class="local-maps" role="list" aria-label="Saved maps" hidden></ul>
+      <div id="localMapsMessage" class="library-message" hidden></div>
+      <div class="dialog-actions"><p id="localMapsStatus" class="library-status" role="status"></p><button id="closeLocalMapsButton" type="button">Close</button><button id="saveLocalMapButton" class="primary-button" type="button">Save this map here</button></div>
     </dialog>
 
     <dialog id="replaceDataDialog" aria-labelledby="replaceDialogTitle" aria-describedby="replaceDialogText">

@@ -545,3 +545,766 @@ await emit(el.selectAllPlacesButton, "click");
 assert.equal(bulkEditing.selectedCodes.size, new Set(categoryFeatures.map((feature) => feature.code)).size);
 await emit(el.clearBulkSelectionButton, "click"); assert.equal(bulkEditing.selectedCodes.size, 0);
 console.log("Bulk UI passed: filtered/parent/scope selection, atomic assignment, hide/isolate and recovery from an empty map");
+
+const beforeToolFocus = {
+  mapMode: state.mapMode,
+  selectedCode: state.selectedCode,
+  activeCategoryId: workspaceUi.activeCategoryId,
+  render: context.render,
+  activeElement: document.activeElement,
+  queryAll: el.mapSvg.querySelectorAll
+};
+try {
+  context.setMapEditingTool("paint");
+  el.stopCategoryPaintButton.focus();
+  await emit(el.stopCategoryPaintButton, "click");
+  assert.equal(workspaceUi.categoryPaint, false);
+  assert.equal(bulkEditing.tool, "inspect");
+  assert.equal(el.stopCategoryPaintButton.hidden, true);
+  assert.equal(document.activeElement, el.mapToolSelect, "activating Stop painting must move focus to Map tool instead of leaving it on a hidden button");
+
+  context.setMapEditingTool("select");
+  assert.equal(el.stopCategoryPaintButton.hidden, false);
+  el.stopCategoryPaintButton.focus();
+  await emit(document, "keydown", { key: "Escape" });
+  assert.equal(bulkEditing.tool, "inspect");
+  assert.equal(el.stopCategoryPaintButton.hidden, true);
+  assert.equal(document.activeElement, el.mapToolSelect, "Escape on the Inspect map toolbar button must restore focus to Map tool");
+
+  const makeFeature = (code, tabindex, withRole = true) => {
+    const attributes = { class: "map-feature", "data-code": code, tabindex: String(tabindex) };
+    if (withRole) attributes.role = "button";
+    return element("g", attributes);
+  };
+  let currentFeatures = [makeFeature("other", -1), makeFeature(categoryCode, 0)];
+  let replacementFeatures = [];
+  el.mapSvg.querySelectorAll = (selector) => selector === ".map-feature" ? currentFeatures : [];
+  context.setMapEditingTool("paint");
+  currentFeatures[1].focus();
+  context.render = () => {
+    replacementFeatures = [
+      makeFeature("other", 0, true),
+      makeFeature(categoryCode, -1, false),
+      makeFeature(categoryCode, -1, true)
+    ];
+    currentFeatures = replacementFeatures;
+    document.activeElement = null;
+  };
+  await emit(document, "keydown", { key: "Escape" });
+  assert.equal(workspaceUi.categoryPaint, false);
+  assert.equal(bulkEditing.tool, "inspect");
+  assert.equal(document.activeElement, replacementFeatures[2], "Escape while focused on a map boundary must restore focus to the replacement focusable boundary");
+  assert.equal(replacementFeatures[0].getAttribute("tabindex"), "-1", "restoring boundary focus must keep a single roving tab stop");
+  assert.equal(replacementFeatures[2].getAttribute("tabindex"), "0", "the restored boundary must own tabindex=0");
+
+  context.render = beforeToolFocus.render;
+  context.setMapEditingTool("paint");
+  el.categoryPaintInput.focus();
+  await emit(document, "keydown", { key: "Escape" });
+  assert.equal(workspaceUi.categoryPaint, false);
+  assert.equal(document.activeElement, el.categoryPaintInput, "Escape from another visible control must not steal focus");
+
+  const makeRichFeature = (code, tabindex, { withRole = true, hidden = false, ariaHidden = null } = {}) => {
+    const attributes = { class: "map-feature", "data-code": code, tabindex: String(tabindex) };
+    if (withRole) attributes.role = "button";
+    if (ariaHidden !== null) attributes["aria-hidden"] = ariaHidden;
+    const node = element("g", attributes);
+    node.hidden = hidden;
+    return node;
+  };
+  let hiddenFirstFeatures = [makeRichFeature(categoryCode, 0)];
+  el.mapSvg.querySelectorAll = (selector) => selector === ".map-feature" ? hiddenFirstFeatures : [];
+  context.setMapEditingTool("paint");
+  hiddenFirstFeatures[0].focus();
+  let replacedHiddenFirst = [];
+  context.render = () => {
+    replacedHiddenFirst = [
+      makeRichFeature("other", 0, { withRole: true }),
+      makeRichFeature(categoryCode, 0, { withRole: false }),
+      makeRichFeature(categoryCode, -1, { withRole: true, hidden: true }),
+      makeRichFeature(categoryCode, -1, { withRole: true, ariaHidden: "true" }),
+      makeRichFeature(categoryCode, -1, { withRole: true })
+    ];
+    hiddenFirstFeatures = replacedHiddenFirst;
+    document.activeElement = null;
+  };
+  await emit(document, "keydown", { key: "Escape" });
+  assert.equal(document.activeElement, replacedHiddenFirst[4], "Escape must skip island, hidden and aria-hidden boundaries when restoring focus");
+  assert.deepEqual(replacedHiddenFirst.map((node) => node.getAttribute("tabindex")), ["-1", "-1", "-1", "-1", "0"]);
+
+  const prevShowAll = el.showAllMapPlacesButton;
+  const prevHiddenCodes = state.hiddenCodes;
+  const prevFitHidden = el.fitMapButton.hidden;
+  const prevPanelInert = el.controlsPanel.inert;
+  try {
+    context.render = beforeToolFocus.render;
+    context.setActivePanel("places");
+    el.controlsPanel.inert = false;
+    el.fitMapButton.hidden = false;
+    const showAllBtn = prevShowAll || element("button", { id: "showAllMapPlacesButton", hidden: "" });
+    el.showAllMapPlacesButton = showAllBtn;
+
+    state.hiddenCodes = [categoryCode];
+    context.syncMapEditingControls(categoryFeatures);
+    assert.equal(showAllBtn.hidden, false);
+    showAllBtn.focus();
+    state.hiddenCodes = [];
+    context.syncMapEditingControls(categoryFeatures);
+    assert.equal(showAllBtn.hidden, true);
+    assert.equal(document.activeElement, el.fitMapButton, "hiding focused Show all map places must move focus to a visible control");
+
+    state.hiddenCodes = [categoryCode];
+    context.syncMapEditingControls(categoryFeatures);
+    showAllBtn.focus();
+    el.fitMapButton.hidden = true;
+    state.hiddenCodes = [];
+    context.syncMapEditingControls(categoryFeatures);
+    assert.equal(document.activeElement, el.mapToolSelect, "when fitMapButton is hidden, Show all map places must fall back to visible Map tool");
+
+    el.fitMapButton.hidden = false;
+    state.hiddenCodes = [categoryCode];
+    context.syncMapEditingControls(categoryFeatures);
+    el.categoryPaintInput.focus();
+    state.hiddenCodes = [];
+    context.syncMapEditingControls(categoryFeatures);
+    assert.equal(document.activeElement, el.categoryPaintInput, "hiding Show all map places must not steal focus from unrelated controls");
+
+    layoutState.enabled = true;
+    const arrangeItem = element("g", { "data-layout-item": "legend", tabindex: "0" });
+    arrangeItem.parentElement = el.mapSvg;
+    context.setActivePanel("appearance");
+    el.controlsPanel.inert = false;
+    arrangeItem.focus();
+    await emit(document, "keydown", { key: "Escape" });
+    assert.equal(layoutState.enabled, false);
+    assert.equal(document.activeElement, el.arrangeMapButton, "Escape exiting Arrange must restore focus to visible Arrange map button");
+
+    layoutState.enabled = true;
+    el.controlsPanel.inert = true;
+    const prevArrangeHidden = el.arrangeMapButton.hidden;
+    el.arrangeMapButton.hidden = true;
+    arrangeItem.focus();
+    await emit(document, "keydown", { key: "Escape" });
+    assert.equal(layoutState.enabled, false);
+    assert.equal(document.activeElement, el.fitMapButton, "Escape exiting Arrange with hidden Arrange button must fall back to visible Fit map button");
+    el.arrangeMapButton.hidden = prevArrangeHidden;
+
+    layoutState.enabled = true;
+    el.controlsPanel.inert = false;
+    el.categoryPaintInput.focus();
+    await emit(document, "keydown", { key: "Escape" });
+    assert.equal(layoutState.enabled, false);
+    assert.equal(document.activeElement, el.categoryPaintInput, "Escape exiting Arrange from an unrelated control must not steal focus");
+  } finally {
+    el.showAllMapPlacesButton = prevShowAll;
+    state.hiddenCodes = prevHiddenCodes;
+    el.fitMapButton.hidden = prevFitHidden;
+    el.controlsPanel.inert = prevPanelInert;
+    layoutState.enabled = false;
+  }
+} finally {
+  context.render = beforeToolFocus.render;
+  el.mapSvg.querySelectorAll = beforeToolFocus.queryAll;
+  state.mapMode = beforeToolFocus.mapMode;
+  state.selectedCode = beforeToolFocus.selectedCode;
+  workspaceUi.activeCategoryId = beforeToolFocus.activeCategoryId;
+  context.setMapEditingTool("inspect");
+  document.activeElement = beforeToolFocus.activeElement;
+}
+console.log("Map tool focus passed: Stop painting/Inspect map button and Escape preserve toolbar or roving map-boundary focus");
+
+const startSection = html.match(/<section id="startChoices"[\s\S]*?<\/section>/)?.[0] || "";
+const starterIds = [...startSection.matchAll(/<button id="([^"]+)"/g)].map((match) => match[1]).filter((id) => id !== "closeStartButton");
+assert(starterIds.includes("startCebuButton"), "startChoices must include the Cebu starter card");
+const layoutsSource = await readFile("src/layouts.js", "utf8");
+const picturesMatch = layoutsSource.match(/const pictures = (\{[\s\S]*?\});/);
+assert(picturesMatch, "src/layouts.js must define starter card pictures");
+assert.match(layoutsSource, /lookPreview\(`start-\$\{id\}`/, "starter card previews must use unique per-card IDs");
+const pictures = vm.runInContext(`(${picturesMatch[1]})`, context);
+for (const id of starterIds) {
+  assert(Object.hasOwn(pictures, id), `starter card ${id} must have a thumbnail illustration`);
+  const [water, palette] = pictures[id];
+  assert(vm.runInContext(`Object.hasOwn(WATER_STYLES, ${JSON.stringify(water)}) && Object.hasOwn(PALETTES, ${JSON.stringify(palette)})`, context), `starter card ${id} must use valid WATER_STYLES and PALETTES keys`);
+}
+const stylesSource = await readFile("styles.css", "utf8");
+for (const [pattern, message] of [
+  [/\.start-choices\s*\{[^}]*\bcolor:\s*var\(--ink\)/, ".start-choices must use --ink"],
+  [/\.start-choices \.start-intro\s*\{[^}]*\bcolor:\s*var\(--muted\)/, ".start-choices intro must use --muted"],
+  [/\.start-choices h3\s*\{[^}]*\bcolor:\s*var\(--ink\)/, ".start-choices heading must use --ink"],
+  [/\.start-choices > button:not\(\.text-button\)\s*\{[^}]*\bcolor:\s*var\(--ink\)/, ".start-choices cards must use --ink"],
+  [/\.start-choices > button:not\(\.text-button\):hover\s*\{[^}]*\bcolor:\s*var\(--ink\)/, ".start-choices card hover must use --ink"],
+  [/\.start-choices b\s*\{[^}]*\bcolor:\s*var\(--ink\)/, ".start-choices card titles must use --ink"],
+  [/\.start-choices small\s*\{[^}]*\bcolor:\s*var\(--muted\)/, ".start-choices card descriptions must use --muted"],
+  [/\.start-choices \.text-button\s*\{[^}]*\bcolor:\s*var\(--ink\)/, ".start-choices dismiss button must use --ink"]
+]) {
+  assert.match(stylesSource, pattern, message);
+}
+assert.equal(starterIds.length, 5, "startChoices must keep all five starter cards");
+assert.match(startSection, /id="closeStartButton"/, "startChoices must keep the dismissal button");
+for (const [pattern, message] of [
+  [/\.start-choices\s*\{[^}]*\bgrid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(250px,\s*100%\),\s*1fr\)\)/, ".start-choices grid track must clamp below 250px to avoid narrow-screen overflow"],
+  [/\.start-choices > button:not\(\.text-button\)\s*\{[^}]*\bmin-width:\s*0\b/, ".start-choices cards must allow shrinking inside the grid"],
+  [/\.start-choices button svg\s*\{[^}]*\bwidth:\s*96px;\s*height:\s*64px;/, "desktop starter card thumbnails must retain their 96x64 size"],
+  [/\.start-choices button span\s*\{[^}]*\bmin-width:\s*0\b/, ".start-choices text spans must allow shrinking inside flex cards"],
+  [/\.start-choices button span\s*\{[^}]*\boverflow-wrap:\s*anywhere\b/, ".start-choices text spans must wrap long content without overflow"],
+  [/:root\[data-theme="dark"\]/, "styles.css must retain the dark theme token block"]
+]) {
+  assert.match(stylesSource, pattern, message);
+}
+function mediaBlock(source, query) {
+  const blocks = [];
+  let offset = 0;
+  while (true) {
+    const start = source.indexOf(query, offset);
+    if (start < 0) break;
+    const open = source.indexOf("{", start);
+    assert(open >= 0, `Missing opening brace for ${query}`);
+    let depth = 0, end = -1;
+    for (let i = open; i < source.length; i++) {
+      if (source[i] === "{") depth++;
+      else if (source[i] === "}" && --depth === 0) { end = i; break; }
+    }
+    assert(end >= 0, `Unclosed ${query} block in styles.css`);
+    blocks.push(source.slice(open + 1, end));
+    offset = end + 1;
+  }
+  assert(blocks.length > 0, `Missing ${query} block in styles.css`);
+  return blocks.join("\n");
+}
+const mobile600 = mediaBlock(stylesSource, "@media (max-width: 600px)");
+const mobile380 = mediaBlock(stylesSource, "@media (max-width: 380px)");
+for (const [pattern, message] of [
+  [/\.start-choices\s*\{[^}]*\boverflow-y:\s*auto\b/, "mobile startChoices must scroll vertically when cards exceed viewport height"],
+  [/\.start-choices\s*\{[^}]*\boverscroll-behavior:\s*contain\b/, "mobile startChoices must contain overscroll"],
+  [/\.start-choices\s*\{[^}]*\bscroll-padding-bottom:\s*60px\b/, "mobile startChoices must reserve scroll space for the sticky dismissal button"],
+  [/\.start-choices\s*\{[^}]*\bgrid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(250px,\s*100%\),\s*1fr\)\)/, "mobile startChoices must use overflow-safe grid tracks"],
+  [/\.start-choices > button:not\(\.text-button\)\s*\{[^}]*\bwidth:\s*100%/, "mobile starter cards must fill the card column"],
+  [/\.start-choices \.text-button\s*\{[^}]*\bposition:\s*sticky\b/, "mobile dismissal button must stay reachable while scrolling"],
+  [/\.start-choices \.text-button\s*\{[^}]*\bbottom:\s*0\b/, "mobile sticky dismissal button must anchor to the bottom edge"],
+  [/\.start-choices \.text-button\s*\{[^}]*\bz-index:\s*1\b/, "mobile sticky dismissal button must layer above scrolling cards"],
+  [/\.start-choices \.text-button\s*\{[^}]*\bbackground:\s*var\(--panel\)/, "mobile sticky dismissal button must use --panel for both themes"],
+  [/\.start-choices \.text-button\s*\{[^}]*\bcolor:\s*var\(--ink\)/, "mobile sticky dismissal button must use --ink for both themes"],
+  [/\.start-choices \.text-button\s*\{[^}]*\bborder-top:\s*1px solid var\(--line\)/, "mobile sticky dismissal button must separate cleanly with --line"]
+]) {
+  assert.match(mobile600, pattern, message);
+}
+const startPad600 = Number(mobile600.match(/\.start-choices\s*\{[^}]*--start-pad:\s*(\d+)px/)?.[1]);
+const startMargin600 = Number(mobile600.match(/\.start-choices\s*\{[^}]*\bwidth:\s*calc\(100% - (\d+)px\)/)?.[1]);
+const cardMin600 = Number(mobile600.match(/\.start-choices > button:not\(\.text-button\)\s*\{[^}]*\bmin-height:\s*(\d+)px/)?.[1]);
+const cardGap600 = Number(mobile600.match(/\.start-choices > button:not\(\.text-button\)\s*\{[^}]*\bgap:\s*(\d+)px/)?.[1]);
+const cardPadMatch600 = mobile600.match(/\.start-choices > button:not\(\.text-button\)\s*\{[^}]*\bpadding:\s*(\d+)px(?:\s+(\d+)px)?/);
+const cardPad600 = Number(cardPadMatch600?.[2] ?? cardPadMatch600?.[1]);
+const svgMatch600 = mobile600.match(/\.start-choices button svg\s*\{[^}]*\bwidth:\s*(\d+)px;\s*height:\s*(\d+)px;/);
+const dismissMin600 = Number(mobile600.match(/\.start-choices \.text-button\s*\{[^}]*\bmin-height:\s*(\d+)px/)?.[1]);
+assert(cardMin600 >= 44 && dismissMin600 >= 44, "mobile starter cards and dismissal must meet 44px touch targets");
+const textWidth360 = 360 - startMargin600 - startPad600 * 2 - cardPad600 * 2 - Number(svgMatch600?.[1]) - cardGap600;
+assert(textWidth360 >= 180, `360px starter card text column must stay readable without cramping (got ${textWidth360}px)`);
+
+const startPad380 = Number(mobile380.match(/\.start-choices\s*\{[^}]*--start-pad:\s*(\d+)px/)?.[1]);
+const startMargin380 = Number(mobile380.match(/\.start-choices\s*\{[^}]*\bwidth:\s*calc\(100% - (\d+)px\)/)?.[1]);
+const cardMin380 = Number(mobile380.match(/\.start-choices > button:not\(\.text-button\)\s*\{[^}]*\bmin-height:\s*(\d+)px/)?.[1]);
+const cardGap380 = Number(mobile380.match(/\.start-choices > button:not\(\.text-button\)\s*\{[^}]*\bgap:\s*(\d+)px/)?.[1]);
+const cardPadMatch380 = mobile380.match(/\.start-choices > button:not\(\.text-button\)\s*\{[^}]*\bpadding:\s*(\d+)px(?:\s+(\d+)px)?/);
+const cardPad380 = Number(cardPadMatch380?.[2] ?? cardPadMatch380?.[1]);
+const svgMatch380 = mobile380.match(/\.start-choices button svg\s*\{[^}]*\bwidth:\s*(\d+)px;\s*height:\s*(\d+)px;/);
+assert(cardMin380 >= 44, "320px starter cards must meet 44px touch targets");
+assert.equal(Number(svgMatch380?.[1]) / Number(svgMatch380?.[2]), 96 / 60, "320px starter thumbnail must preserve the 96x60 SVG aspect ratio");
+const textWidth320 = 320 - startMargin380 - startPad380 * 2 - cardPad380 * 2 - Number(svgMatch380?.[1]) - cardGap380;
+assert(textWidth320 >= 180, `320px starter card text column must stay readable without overflow (got ${textWidth320}px)`);
+console.log("First-start UI passed: all starter cards (including Cebu) have valid unique thumbnails, theme-token colors, and 320px/360px mobile layout guards");
+
+const reviewFilter = byId.get("importReviewFilter");
+assert(reviewFilter && reviewFilter.tag === "select", "import review filter must be a native select control");
+assert.equal(reviewFilter.parentElement?.tag, "label", "import review filter must be wrapped in a native label");
+assert.equal(reviewFilter.parentElement?.getAttribute("class"), "field", "import review filter must reuse the existing field styling");
+assert.equal(reviewFilter.getAttribute("data-import-setting"), null, "review filter must not mutate import settings or clear row choices");
+assert(reviewFilter.closest("#pendingImportControls"), "import review filter must live inside #pendingImportControls");
+assert.deepEqual(nodes.filter((node) => node.tag === "option" && node.parentElement === reviewFilter).map((option) => option.getAttribute("value")), ["all", "excluded", "ready"], "import review filter must expose all, excluded, and ready options");
+assert(html.indexOf('id="pendingImportSummary"') < html.indexOf('id="importReviewFilter"') && html.indexOf('id="importReviewFilter"') < html.indexOf('id="pendingImportRows"'), "import review filter must appear between the summary and review table");
+assert.match(html, /<label class="field"><span>Show review rows<\/span><select id="importReviewFilter">/, "import review filter must have a visible native label");
+for (const id of ["importReviewPrevious", "importReviewNext", "acknowledgeSkippedField", "applyImportButton", "downloadImportReviewButton"]) {
+  assert(byId.get(id)?.closest("#pendingImportControls"), id + " must remain inside #pendingImportControls");
+}
+const importMetrics = byId.get("pendingImportMetrics");
+const importSummary = byId.get("pendingImportSummary");
+const importDetails = byId.get("pendingImportDetails");
+const importOverview = importSummary?.closest(".import-review-overview");
+assert(importOverview && importOverview.closest("#pendingImportControls"), "import review overview must live inside #pendingImportControls");
+assert.equal(importMetrics?.tag, "dl", "import row counts must use a semantic definition list");
+assert.equal(importMetrics?.getAttribute("aria-label"), "Import row counts", "import row counts must be labelled for assistive tech");
+assert.equal(importMetrics?.closest(".import-review-overview"), importOverview);
+assert.equal(importSummary?.getAttribute("role"), "status", "full import summary must remain the status live region");
+assert.equal(importSummary?.getAttribute("class"), "visually-hidden", "full import summary must avoid duplicating prose visually");
+assert.equal(importDetails?.tag, "p", "import review details must be a paragraph");
+assert.equal(importDetails?.closest(".import-review-overview"), importOverview);
+assert.equal(importOverview.querySelectorAll('[role="status"]').length, 1, "import review overview must expose exactly one status live region");
+assert.equal(importOverview.querySelectorAll("[aria-live]").length, 0, "import review overview must not add duplicate aria-live regions");
+assert(html.indexOf('id="pendingImportMetrics"') < html.indexOf('id="pendingImportSummary"') && html.indexOf('id="pendingImportSummary"') < html.indexOf('id="pendingImportDetails"') && html.indexOf('id="pendingImportDetails"') < html.indexOf('id="importReviewFilter"') && html.indexOf('id="importReviewFilter"') < html.indexOf('id="pendingImportRows"'), "import review metrics, status summary, details, filter, and table must keep expected order");
+const importReviewCss = [...stylesSource.matchAll(/\.import-review-[^{]*\{[^}]*\}/g)].map((match) => match[0]).join("\n");
+assert.doesNotMatch(importReviewCss, /#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i, "import review summary styles must use theme tokens, not hardcoded colors");
+for (const [pattern, message] of [
+  [/\.import-review-summary\s*\{[^}]*\bgrid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/, ".import-review-summary must lay out Total, Ready, and Excluded in three shrinkable columns"],
+  [/\.import-review-summary\s*\{[^}]*\bbackground:\s*var\(--line\)/, ".import-review-summary must use --line for dividers"],
+  [/\.import-review-summary\s*\{[^}]*\bborder:\s*1px solid var\(--line\)/, ".import-review-summary must use --line for its outer border"],
+  [/\.import-review-summary\s*\{[^}]*\boverflow:\s*hidden\b/, ".import-review-summary must guard against horizontal overflow"],
+  [/\.import-review-stat\s*\{[^}]*\bmin-width:\s*0\b/, ".import-review-stat must allow shrinking inside the grid"],
+  [/\.import-review-stat\s*\{[^}]*\bbackground:\s*var\(--panel\)/, ".import-review-stat must use --panel"],
+  [/\.import-review-stat\[data-state="ready"\]\s*\{[^}]*\bborder-top-color:\s*var\(--accent\)[^}]*\bbackground:\s*var\(--accent-soft\)/, "ready stat must use --accent and --accent-soft"],
+  [/\.import-review-stat\[data-state="excluded"\]\s*\{[^}]*\bborder-top-color:\s*var\(--danger\)/, "excluded stat must use --danger"],
+  [/\.import-review-stat\[data-state="zero"\]\s*\{[^}]*\bcolor:\s*var\(--muted\)/, "zero stat must use --muted"],
+  [/\.import-review-stat dt\s*\{[^}]*\bcolor:\s*var\(--muted\)[^}]*\boverflow-wrap:\s*anywhere\b/, "stat labels must use --muted and wrap without overflow"],
+  [/\.import-review-stat dd\s*\{[^}]*\bcolor:\s*var\(--ink\)[^}]*\bfont-variant-numeric:\s*tabular-nums\b[^}]*\boverflow-wrap:\s*anywhere\b/, "stat values must use --ink, tabular numerals, and overflow wrapping"]
+]) {
+  assert.match(stylesSource, pattern, message);
+}
+const desktop901 = mediaBlock(stylesSource, "@media (min-width: 901px)");
+const defaultSidebarWidth = Number(stylesSource.match(/\.editor-layout\s*\{\s*grid-template-columns:\s*(\d+)px/)?.[1]);
+const studioPanelWidth = Number(desktop901.match(/:root\[data-layout="studio"\]\s*\{[\s\S]*?\.editor-layout\s*\{\s*grid-template-columns:\s*(\d+)px/)?.[1]);
+const studioRailWidth = Number(desktop901.match(/:root\[data-layout="studio"\]\s*\{[\s\S]*?\.controls-panel\s*\{[^}]*\/\s*(\d+)px/)?.[1]);
+const taskPadDesktop = Number(desktop901.match(/\.task-panel\s*\{[^}]*\bpadding:\s*\d+px\s+(\d+)px/)?.[1]);
+const taskPadMobile = Number(mobile600.match(/\.task-panel\s*\{[^}]*\bpadding:\s*\d+px\s+(\d+)px/)?.[1]);
+const statPad = Number(stylesSource.match(/\.import-review-stat\s*\{[^}]*\bpadding:\s*\d+px\s+(\d+)px/)?.[1]);
+const statTextWidth = (panelWidth, borderWidth, taskPad) => (panelWidth - borderWidth - taskPad * 2 - 15 - 4) / 3 - statPad * 2;
+for (const [label, width] of [
+  ["320px mobile", statTextWidth(320, 2, taskPadMobile)],
+  ["default desktop sidebar", statTextWidth(defaultSidebarWidth, 1, taskPadDesktop)],
+  ["studio desktop sidebar", statTextWidth(studioPanelWidth - studioRailWidth, 1, taskPadDesktop)]
+]) {
+  assert(width >= 60, `${label} import summary column must fit labels and counts without cramping (got ${width.toFixed(1)}px)`);
+}
+const pendingImportRowsNode = byId.get("pendingImportRows");
+assert(pendingImportRowsNode && pendingImportRowsNode.closest("#pendingImportControls"), "pendingImportRows must live inside #pendingImportControls");
+assert.equal(pendingImportRowsNode.getAttribute("class"), "data-table-scroll", "pendingImportRows must keep its scroll container class");
+assert.equal(pendingImportRowsNode.getAttribute("tabindex"), "0", "pendingImportRows must stay keyboard reachable");
+assert.equal(pendingImportRowsNode.getAttribute("aria-label"), "Import review table", "pendingImportRows must keep its accessible label");
+const pendingReviewCss = [...stylesSource.matchAll(/#pendingImportRows[^{]*\{[^}]*\}/g)].map((match) => match[0]).join("\n");
+assert(pendingReviewCss.length > 0, "styles.css must define scoped #pendingImportRows rules");
+assert.doesNotMatch(pendingReviewCss, /#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i, "pending import review styles must use theme tokens, not hardcoded colors");
+for (const [pattern, message] of [
+  [/#pendingImportRows\s*\{[^}]*\bposition:\s*relative\b[^}]*\bmin-width:\s*0\b[^}]*\bmax-width:\s*100%[^}]*\boverflow-x:\s*clip\b/, "#pendingImportRows must contain visually hidden headers and prevent horizontal overflow"],
+  [/#pendingImportRows \.review-table\s*\{[^}]*\bdisplay:\s*block\b[^}]*\bwidth:\s*100%[^}]*\bmin-width:\s*0\b[^}]*\bmax-width:\s*100%/, "#pendingImportRows table must drop the wide min-width and fit its container"],
+  [/#pendingImportRows \.review-table caption\s*\{[^}]*\bdisplay:\s*block\b[^}]*\bwidth:\s*100%[^}]*\bheight:\s*auto\b[^}]*\boverflow:\s*visible\b[^}]*\bcolor:\s*var\(--muted\)[^}]*\boverflow-wrap:\s*anywhere\b/, "#pendingImportRows caption must remain visible and wrap without overflow"],
+  [/#pendingImportRows \.review-table thead\s*\{[^}]*\bposition:\s*absolute\b[^}]*\bclip:\s*rect\(0,\s*0,\s*0,\s*0\)/, "#pendingImportRows thead must stay visually hidden rather than removed from semantics"],
+  [/#pendingImportRows \.review-table tbody\s*\{[^}]*\bdisplay:\s*grid\b[^}]*\bmin-width:\s*0\b/, "#pendingImportRows tbody must stack rows in a shrinkable grid"],
+  [/#pendingImportRows \.review-table tbody tr\s*\{[^}]*\bdisplay:\s*grid\b[^}]*\bmin-width:\s*0\b[^}]*\bborder:\s*1px solid var\(--line\)[^}]*\bborder-left:\s*3px solid var\(--line-strong\)[^}]*\bbackground:\s*var\(--panel\)/, "#pendingImportRows rows must render as compact theme-token cards"],
+  [/#pendingImportRows \.review-table tbody tr\[data-row-state="ready"\]\s*\{[^}]*\bborder-left-color:\s*var\(--accent\)/, "ready review cards must use --accent"],
+  [/#pendingImportRows \.review-table tbody tr\[data-row-state="excluded"\]\s*\{[^}]*\bborder-left-color:\s*var\(--danger\)/, "excluded review cards must use --danger"],
+  [/#pendingImportRows \.review-table tbody tr:has\(\.import-review-empty\)\s*\{[^}]*\bborder-left-color:\s*var\(--line\)[^}]*\bbackground:\s*var\(--paper\)/, "empty review row must use neutral --line and --paper tokens"],
+  [/#pendingImportRows \.review-table tbody tr > :is\(th, td\)\s*\{[^}]*\bmin-width:\s*0\b[^}]*\boverflow-wrap:\s*anywhere\b/, "review cells must shrink and wrap long names, codes, and status text"],
+  [/#pendingImportRows \.review-table tbody tr > :is\(th, td\)\[data-label\]::before\s*\{[^}]*\bcontent:\s*attr\(data-label\);[^}]*\bcolor:\s*var\(--muted\)/, "stacked review cells must display accessible data-label headings"],
+  [/#pendingImportRows \.review-table select\s*\{[^}]*\bwidth:\s*100%[^}]*\bmin-width:\s*0\b[^}]*\bmax-width:\s*100%[^}]*\bwhite-space:\s*normal\b[^}]*\boverflow-wrap:\s*anywhere\b/, "resolution select must fit and wrap inside narrow review cards"]
+]) {
+  assert.match(stylesSource, pattern, message);
+}
+const pendingTheadRule = stylesSource.match(/#pendingImportRows \.review-table thead\s*\{[^}]*\}/)?.[0] || "";
+assert.doesNotMatch(pendingTheadRule, /display:\s*none|visibility:\s*hidden/, "#pendingImportRows thead must stay available to assistive tech");
+assert.match(stylesSource, /\.data-table-scroll \.review-table\s*\{[^}]*\bmin-width:\s*420px\b/, "generic linked data table must keep its horizontal table minimum width");
+assert.match(stylesSource, /\.data-table-scroll input,\s*\.data-table-scroll select\s*\{[^}]*\bmin-width:\s*100px;\s*max-width:\s*220px;/, "generic linked data table inputs must stay untouched");
+assert.match(stylesSource, /\.data-table-scroll \.review-table caption\s*\{[^}]*\bwidth:\s*0;\s*height:\s*0;\s*overflow:\s*hidden;\s*font-size:\s*0;/, "generic linked data table caption rule must stay untouched");
+assert.match(stylesSource, /#reviewTable\s*\{[^}]*\boverflow-x:\s*auto\b/, "post-import #reviewTable must stay untouched");
+const reviewCardRule = stylesSource.match(/#pendingImportRows \.review-table tbody tr\s*\{[^}]*\}/)?.[0] || "";
+const reviewCardPadMatch = reviewCardRule.match(/\bpadding:\s*(\d+)px(?:\s+(\d+)px)?/);
+const reviewCardPadX = Number(reviewCardPadMatch?.[2] ?? reviewCardPadMatch?.[1]);
+const reviewCardBorderLeft = Number(reviewCardRule.match(/\bborder-left:\s*(\d+)px/)?.[1]);
+const reviewCardBorderRight = Number(reviewCardRule.match(/\bborder:\s*(\d+)px/)?.[1]);
+const reviewCardContentWidth = (containerWidth) => containerWidth - reviewCardBorderLeft - reviewCardBorderRight - reviewCardPadX * 2;
+for (const [label, width, minWidth] of [
+  ["220px outer sidebar", reviewCardContentWidth(220 - 1 - taskPadDesktop * 2 - 15), 140],
+  ["220px review container", reviewCardContentWidth(220), 180],
+  ["studio desktop sidebar", reviewCardContentWidth(studioPanelWidth - studioRailWidth - 1 - taskPadDesktop * 2 - 15), 200],
+  ["320px mobile viewport", reviewCardContentWidth(320 - 2 - taskPadMobile * 2 - 15), 220]
+]) {
+  assert(width >= minWidth, `${label} import review card must leave enough readable width (got ${width}px, expected >= ${minWidth}px)`);
+}
+console.log("Import review UI passed: scannable theme-token summary, single status live region, overflow guards, labelled native filter control and review actions");
+
+assert.equal(el.exportFormatSelect.getAttribute("aria-describedby"), "exportFormatHelp");
+assert(el.exportFormatHelp.closest("#panel-export"), "export format help must live inside #panel-export");
+assert.equal(el.batchExportButton.getAttribute("aria-describedby"), "batchFormatHelp");
+assert(el.batchFormatHelp.closest("#panel-export"), "batch format help must live inside #panel-export");
+assert.deepEqual(nodes.filter((node) => node.tag === "option" && node.parentElement === el.exportFormatSelect).map((option) => option.getAttribute("value")), ["png", "jpeg", "svg", "html"]);
+assert.match(html, /Save as PDF[\s\S]*cannot be reopened for editing/);
+assert.match(html, /File → Save project file \(\.json\)/);
+const beforeExportState = { transparent: state.transparent, exportWidth: state.exportWidth, exportHeight: state.exportHeight, format: el.exportFormatSelect.value };
+try {
+  el.batchScopesSelect.replaceChildren(element("option", { value: "PROV-0702200000" }));
+  state.transparent = false; el.exportFormatSelect.value = "png";
+  await emit(el.exportFormatSelect, "change");
+  assert.equal(el.downloadMapButton.textContent, "Download PNG");
+  assert.match(el.exportFormatHelp.textContent, /solid.*depends on your map settings/i);
+  assert.equal(el.batchExportButton.disabled, false);
+  state.transparent = true;
+  context.syncExportFormatControls();
+  assert.match(el.exportFormatHelp.textContent, /transparent.*depends on your map settings/i);
+  el.exportFormatSelect.value = "jpeg";
+  await emit(el.exportFormatSelect, "change");
+  assert.equal(el.downloadMapButton.textContent, "Download JPEG");
+  assert.match(el.exportFormatHelp.textContent, /solid background/i);
+  assert.equal(el.batchExportButton.disabled, false);
+  el.exportFormatSelect.value = "svg";
+  await emit(el.exportFormatSelect, "change");
+  assert.equal(el.downloadMapButton.textContent, "Download SVG");
+  assert.match(el.exportFormatHelp.textContent, /scale/i);
+  assert.equal(el.batchExportButton.disabled, false);
+  el.exportFormatSelect.value = "html";
+  await emit(el.exportFormatSelect, "change");
+  assert.equal(el.downloadMapButton.textContent, "Download web page");
+  assert.match(el.exportFormatHelp.textContent, /offline/i);
+  assert.match(el.exportFormatHelp.textContent, /one map at a time/i);
+  assert.equal(el.batchExportButton.disabled, true, "HTML must disable batch area ZIP download before clicking");
+  assert.match(el.batchFormatHelp.textContent, /Not available for Interactive web page/i);
+  el.exportFormatSelect.value = "png";
+  await emit(el.exportFormatSelect, "change");
+  assert.equal(el.batchExportButton.disabled, false, "switching back from HTML must re-enable batch download when areas exist");
+  el.batchScopesSelect.replaceChildren();
+  context.syncExportFormatControls();
+  assert.equal(el.batchExportButton.disabled, true, "batch download must stay disabled when no areas exist");
+} finally {
+  state.transparent = beforeExportState.transparent;
+  state.exportWidth = beforeExportState.exportWidth;
+  state.exportHeight = beforeExportState.exportHeight;
+  el.exportFormatSelect.value = beforeExportState.format;
+  el.batchScopesSelect.replaceChildren();
+  context.syncExportFormatControls();
+}
+console.log("Export UI passed: format-specific guidance, aria-describedby, PDF vs project save distinction, and HTML batch gating");
+
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+};
+const beforeExportGuard = {
+  exportPng: context.exportPng,
+  downloadDisabled: el.downloadMapButton.disabled,
+  downloadBusy: el.downloadMapButton.getAttribute("aria-busy"),
+  batchDisabled: el.batchExportButton.disabled,
+  format: el.exportFormatSelect.value,
+  batchChildren: [...el.batchScopesSelect.children]
+};
+try {
+  el.batchScopesSelect.replaceChildren(element("option", { value: "PROV-0702200000" }));
+  el.exportFormatSelect.value = "png";
+  context.syncExportFormatControls();
+  assert.equal(el.downloadMapButton.disabled, false);
+  assert.equal(el.batchExportButton.disabled, false);
+
+  const pending = deferred();
+  let calls = 0;
+  context.exportPng = () => { calls++; return pending.promise; };
+  const first = emit(el.downloadMapButton, "click");
+  const second = emit(el.downloadMapButton, "click");
+  assert.equal(calls, 1, "double-clicking Download must not dispatch duplicate exports");
+  assert.equal(el.downloadMapButton.disabled, true, "Download button must stay disabled while export is in flight");
+  assert.equal(el.downloadMapButton.getAttribute("aria-busy"), "true", "Download button must set aria-busy while export is in flight");
+  assert.equal(el.batchExportButton.disabled, true, "Batch button must stay disabled while single export is in flight");
+
+  el.exportFormatSelect.value = "svg";
+  await emit(el.exportFormatSelect, "change");
+  assert.equal(el.downloadMapButton.textContent, "Download SVG", "format change must still refresh button label while busy");
+  assert.equal(el.downloadMapButton.disabled, true, "format change must not re-enable Download button while export is in flight");
+  assert.equal(el.downloadMapButton.getAttribute("aria-busy"), "true", "format change must preserve aria-busy while export is in flight");
+  assert.equal(el.batchExportButton.disabled, true, "format change must not re-enable Batch button while single export is in flight");
+
+  pending.resolve();
+  await Promise.all([first, second]);
+  assert.equal(el.downloadMapButton.disabled, false, "Download button must recover after export finishes");
+  assert.equal(el.downloadMapButton.getAttribute("aria-busy"), null, "Download button must clear aria-busy after export finishes");
+  assert.equal(el.batchExportButton.disabled, false, "Batch button must recover after single export finishes");
+} finally {
+  context.exportPng = beforeExportGuard.exportPng;
+  el.downloadMapButton.disabled = beforeExportGuard.downloadDisabled;
+  if (beforeExportGuard.downloadBusy === null) el.downloadMapButton.removeAttribute("aria-busy");
+  else el.downloadMapButton.setAttribute("aria-busy", beforeExportGuard.downloadBusy);
+  el.batchExportButton.disabled = beforeExportGuard.batchDisabled;
+  el.exportFormatSelect.value = beforeExportGuard.format;
+  el.batchScopesSelect.replaceChildren(...beforeExportGuard.batchChildren);
+  context.syncExportFormatControls();
+}
+console.log("Export UI guard passed: double-click prevention, busy/disabled persistence across format changes, and finally recovery");
+
+const beforeOnboarding = {
+  builtInData: state.builtInData, columns: state.columns, mapMode: state.mapMode,
+  placeOverrides: state.placeOverrides, placeCategories: state.placeCategories,
+  generatedBoundaryStatus: state.generatedBoundaryStatus, selectedCode: state.selectedCode,
+  activePanel: workspaceUi.activePanel, startDismissed: workspaceUi.startDismissed,
+  observedSelection: workspaceUi.observedSelection, editorOpen: workspaceUi.editorOpen,
+  isOpen: workspaceUi.isOpen, startHidden: el.startChoices.hidden, activeElement: document.activeElement
+};
+const onboardingFeatures = context.getAdminFeatures();
+const emptyJoin = { valueByCode: new Map(), rawValueByCode: new Map(), importedRowByCode: new Map() };
+const resetOnboarding = () => {
+  Object.assign(state, { builtInData: "", columns: [], mapMode: "statistics", placeOverrides: {}, placeCategories: {}, generatedBoundaryStatus: "ready", selectedCode: null });
+  delete workspaceUi.startDismissed;
+  workspaceUi.activePanel = "places";
+  workspaceUi.observedSelection = null;
+  workspaceUi.editorOpen = false;
+  el.startChoices.hidden = false;
+};
+try {
+  resetOnboarding();
+  state.generatedBoundaryStatus = "loading";
+  context.renderWorkspace(emptyJoin, onboardingFeatures);
+  assert.equal(el.startChoices.hidden, true, "startChoices must stay hidden while boundaries load");
+  assert.equal(Boolean(workspaceUi.startDismissed), false, "passive loading render must not dismiss startChoices");
+  state.generatedBoundaryStatus = "ready";
+  context.renderWorkspace(emptyJoin, onboardingFeatures);
+  assert.equal(el.startChoices.hidden, false, "genuine initial idle startup must show startChoices");
+  context.setActivePanel("places");
+  context.renderWorkspace(emptyJoin, onboardingFeatures);
+  assert.equal(Boolean(workspaceUi.startDismissed), false, "places panel must not dismiss startChoices on idle startup");
+  assert.equal(el.startChoices.hidden, false);
+  context.setActivePanel("data", { open: false });
+  context.renderWorkspace(emptyJoin, onboardingFeatures);
+  assert.equal(Boolean(workspaceUi.startDismissed), false, "passive non-opening panel change must not dismiss startChoices");
+  assert.equal(el.startChoices.hidden, false);
+
+  for (const panel of ["data", "appearance", "design", "export"]) {
+    const tab = document.querySelector(`[data-panel="${panel}"]`);
+    assert(tab, `missing task tab for ${panel}`);
+    resetOnboarding();
+    await emit(tab, "click");
+    assert.equal(workspaceUi.activePanel, panel);
+    assert.equal(workspaceUi.startDismissed, true, `clicking ${panel} tab must dismiss startChoices`);
+    assert.equal(el.startChoices.hidden, true, `clicking ${panel} tab must hide startChoices immediately`);
+    context.renderWorkspace(emptyJoin, onboardingFeatures);
+    assert.equal(el.startChoices.hidden, true, `passive render after clicking ${panel} tab must keep startChoices hidden`);
+  }
+
+  for (const button of document.querySelectorAll("[data-open-panel]").filter((node) => ["data", "appearance", "design", "export"].includes(node.dataset.openPanel))) {
+    const panel = button.dataset.openPanel;
+    resetOnboarding();
+    await emit(button, "click");
+    assert.equal(workspaceUi.activePanel, panel);
+    assert.equal(workspaceUi.startDismissed, true, `opening ${panel} from mobile taskbar must dismiss startChoices`);
+    assert.equal(el.startChoices.hidden, true);
+  }
+
+  const taskTabs = [...el.taskTabs.querySelectorAll("[data-panel]")];
+  const placesTab = taskTabs.find((tab) => tab.dataset.panel === "places");
+  const placesIndex = taskTabs.indexOf(placesTab);
+  assert(placesTab && placesIndex >= 0, "task tabs must include places");
+  for (const key of ["ArrowRight", "ArrowLeft", "Home", "End"]) {
+    const targetIndex = key === "Home" ? 0 : key === "End" ? taskTabs.length - 1
+      : (placesIndex + (key === "ArrowRight" ? 1 : -1) + taskTabs.length) % taskTabs.length;
+    const expectedPanel = taskTabs[targetIndex].dataset.panel;
+    resetOnboarding();
+    placesTab.focus();
+    await emit(el.taskTabs, "keydown", { key });
+    assert.equal(workspaceUi.activePanel, expectedPanel, `keyboard ${key} must switch to ${expectedPanel}`);
+    assert.equal(document.activeElement, taskTabs[targetIndex], `keyboard ${key} must focus ${expectedPanel} tab`);
+    assert.equal(Boolean(workspaceUi.startDismissed), expectedPanel !== "places", `keyboard ${key} dismissal must match target ${expectedPanel}`);
+    assert.equal(el.startChoices.hidden, expectedPanel !== "places");
+  }
+
+  resetOnboarding();
+  await emit(el.openExportButton, "click");
+  assert.equal(workspaceUi.activePanel, "export");
+  assert.equal(workspaceUi.startDismissed, true, "header Export button must dismiss startChoices");
+  assert.equal(el.startChoices.hidden, true);
+
+  resetOnboarding();
+  context.inspectorActive = () => true;
+  try {
+    context.setActivePanel("appearance");
+    assert.equal(workspaceUi.startDismissed, true, "appearance navigation must dismiss startChoices even when studio inspector is active");
+    assert.equal(el.startChoices.hidden, true);
+  } finally { delete context.inspectorActive; }
+
+  resetOnboarding();
+  await emit(byId.get("closeStartButton"), "click");
+  assert.equal(workspaceUi.startDismissed, true);
+  assert.equal(el.startChoices.hidden, true);
+  assert.equal(document.activeElement, el.fitMapButton, "Just look around must keep focus on Fit map");
+
+  resetOnboarding();
+  await emit(byId.get("startImportButton"), "click");
+  assert.equal(workspaceUi.startDismissed, true);
+  assert.equal(el.startChoices.hidden, true);
+  assert.equal(workspaceUi.activePanel, "data");
+  assert(document.activeElement?.closest("#panel-data"), "import starter card must focus Data panel controls");
+} finally {
+  Object.assign(state, {
+    builtInData: beforeOnboarding.builtInData, columns: beforeOnboarding.columns, mapMode: beforeOnboarding.mapMode,
+    placeOverrides: beforeOnboarding.placeOverrides, placeCategories: beforeOnboarding.placeCategories,
+    generatedBoundaryStatus: beforeOnboarding.generatedBoundaryStatus, selectedCode: beforeOnboarding.selectedCode
+  });
+  workspaceUi.activePanel = beforeOnboarding.activePanel;
+  if (beforeOnboarding.startDismissed === undefined) delete workspaceUi.startDismissed;
+  else workspaceUi.startDismissed = beforeOnboarding.startDismissed;
+  workspaceUi.observedSelection = beforeOnboarding.observedSelection;
+  workspaceUi.editorOpen = beforeOnboarding.editorOpen;
+  workspaceUi.isOpen = beforeOnboarding.isOpen;
+  el.startChoices.hidden = beforeOnboarding.startHidden;
+  document.activeElement = beforeOnboarding.activeElement;
+}
+console.log("Onboarding dismissal passed: idle startup preserved, explicit task/keyboard/Export/inspector navigation dismisses overlay, starter actions and focus preserved");
+
+{
+  const prevGetVisibleFeatures = context.getVisibleFeatures;
+  const prevGetScope = context.getScope;
+  const prevDownloadBlob = context.downloadBlob;
+  const prevConfirm = context.confirmDataReplacement;
+  const prevRender = context.render;
+  const prevStateSnapshot = {
+    builtInData: state.builtInData,
+    rate: state.rate,
+    importedRows: state.importedRows,
+    columns: state.columns,
+    keyColumn: state.keyColumn,
+    valueColumn: state.valueColumn,
+    labelColumn: state.labelColumn,
+    placeOverrides: state.placeOverrides,
+    selectedCode: state.selectedCode,
+    comparison: state.comparison,
+    importProvenance: state.importProvenance,
+    sourceNote: state.sourceNote,
+    projectName: state.projectName,
+    layoutTitle: state.layoutTitle
+  };
+  const prevAreaFilter = el.areaFilterInput.value;
+  try {
+    const templateFeatures = [{ code: "001", name: "=demo", level: "region" }];
+    context.getVisibleFeatures = () => templateFeatures;
+    context.getScope = () => ({ name: "Philippines" });
+    context.confirmDataReplacement = async () => true;
+    context.render = () => {};
+    let templateBlob = null;
+    context.downloadBlob = (blob) => { templateBlob = blob; };
+    await emit(el.downloadTemplateButton, "click");
+    const templateCsv = await templateBlob.text();
+    assert.equal(templateCsv, "psgc_code,name,value,label\n001,'=demo,,", "downloaded template CSV must neutralize formula-like names");
+    await emit(el.loadExampleValues, "click");
+    assert.equal(state.importedRows[0].name, "=demo", "internal loadExampleValues serialization must preserve raw names");
+  } finally {
+    context.getVisibleFeatures = prevGetVisibleFeatures;
+    context.getScope = prevGetScope;
+    context.downloadBlob = prevDownloadBlob;
+    context.confirmDataReplacement = prevConfirm;
+    context.render = prevRender;
+    Object.assign(state, prevStateSnapshot);
+    el.areaFilterInput.value = prevAreaFilter;
+  }
+}
+
+{
+  assert.match(layoutsSource, /normalizeGeographySearchKey/, "renderPlaceList must reuse normalizeGeographySearchKey for consistent search results");
+  assert.match(layoutsSource, /matchesGeographySearch/, "renderPlaceList must reuse matchesGeographySearch for consistent alias search");
+  const placeListNodes = {
+    placeListTitle: { textContent: "" },
+    placeListUnit: { textContent: "" },
+    placeListNote: { textContent: "" }
+  };
+  const placeListEl = {
+    placeList: { innerHTML: "", classList: { add() {}, remove() {} } },
+    geographySearchInput: { value: "" },
+    placeListSection: { hidden: false }
+  };
+  const placeListContext = vm.createContext({
+    Map, Set, Number, String, Math,
+    setTimeout: () => 0,
+    document: { getElementById: (id) => placeListNodes[id] },
+    el: placeListEl,
+    state: { mapMode: "statistics", missingColor: "#cccccc", selectedCode: null, statisticLabel: "", rate: "none", level: "city", scopeId: "PH" },
+    renderedJoin: { valueByCode: new Map() },
+    renderedFeatures: [
+      { code: "1380500000", name: "Las Piñas", level: "city", adminType: "highly_urbanized_city", regionCode: "1300000000" },
+      { code: "1381000000", name: "City of Parañaque", level: "city", adminType: "highly_urbanized_city", regionCode: "1300000000" },
+      { code: "0702200000", name: "Cebu", level: "province", regionCode: "0700000000" },
+      { code: "0730600000", name: "City of Cebu", level: "city", adminType: "highly_urbanized_city", regionCode: "0700000000" }
+    ],
+    renderedScale: null,
+    normalizeGeographySearchKey: context.normalizeGeographySearchKey,
+    matchesGeographySearch: context.matchesGeographySearch,
+    rankedPlaces: () => [],
+    activeMetricDetails: () => ({ unit: "" }),
+    categoryForPlace: () => null,
+    shortPlaceName: (name) => name || "",
+    placeParents: () => [],
+    getFeatureFill: () => "#cccccc",
+    escapeAttr: context.escapeAttr,
+    escapeHtml: context.escapeHtml,
+    formatNumber: (value) => String(value)
+  });
+  vm.runInContext(layoutsSource, placeListContext, { filename: "src/layouts.js" });
+
+  placeListEl.geographySearchInput.value = "  las\t\u00a0  pinas  ";
+  placeListContext.renderPlaceList();
+  assert.equal(placeListNodes.placeListTitle.textContent, "1 match");
+  assert.match(placeListEl.placeList.innerHTML, /data-place="1380500000"/);
+  assert.match(placeListEl.placeList.innerHTML, /Las Piñas/);
+
+  placeListEl.geographySearchInput.value = "City of Las Piñas";
+  placeListContext.renderPlaceList();
+  assert.equal(placeListNodes.placeListTitle.textContent, "1 match");
+  assert.match(placeListEl.placeList.innerHTML, /data-place="1380500000"/);
+  assert.match(placeListEl.placeList.innerHTML, /Las Piñas/);
+
+  placeListEl.geographySearchInput.value = "paranaque";
+  placeListContext.renderPlaceList();
+  assert.equal(placeListNodes.placeListTitle.textContent, "1 match");
+  assert.match(placeListEl.placeList.innerHTML, /data-place="1381000000"/);
+  assert.match(placeListEl.placeList.innerHTML, /City of Parañaque/);
+
+  placeListEl.geographySearchInput.value = "  paranaque\tcity  ";
+  placeListContext.renderPlaceList();
+  assert.equal(placeListNodes.placeListTitle.textContent, "1 match");
+  assert.match(placeListEl.placeList.innerHTML, /data-place="1381000000"/);
+  assert.match(placeListEl.placeList.innerHTML, /City of Parañaque/);
+
+  placeListEl.geographySearchInput.value = "  cebu  ";
+  placeListContext.renderPlaceList();
+  assert.equal(placeListNodes.placeListTitle.textContent, "2 matches");
+  assert.match(placeListEl.placeList.innerHTML, /data-place="0702200000"/);
+  assert.match(placeListEl.placeList.innerHTML, /data-place="0730600000"/);
+
+  placeListEl.geographySearchInput.value = " 0730600000 ";
+  placeListContext.renderPlaceList();
+  assert.equal(placeListNodes.placeListTitle.textContent, "1 match");
+  assert.match(placeListEl.placeList.innerHTML, /data-place="0730600000"/);
+
+  for (const noMatch of ["\u0301", "13805\u030100000", "No such place", "Municipality of Paranaque"]) {
+    placeListEl.geographySearchInput.value = noMatch;
+    placeListContext.renderPlaceList();
+    assert.equal(placeListNodes.placeListTitle.textContent, "0 matches", "non-matching place-list query must return zero matches: " + noMatch);
+    assert.equal(placeListEl.placeList.innerHTML, "");
+    assert.match(placeListNodes.placeListNote.textContent, /No place on this map/);
+  }
+
+  const originalContextNormalize = context.normalizeGeographySearchKey;
+  let placeListAliasNormalizations = 0;
+  context.normalizeGeographySearchKey = (value) => { placeListAliasNormalizations++; return originalContextNormalize(value); };
+  try {
+    const freshPlaceListFeatures = [
+      { code: "1380500001", name: "Las Piñas", level: "city", adminType: "highly_urbanized_city", regionCode: "1300000000" },
+      { code: "1381000001", name: "City of Parañaque", level: "city", adminType: "highly_urbanized_city", regionCode: "1300000000" },
+      { code: "0702200001", name: "Cebu", level: "province", regionCode: "0700000000" },
+      { code: "0730600001", name: "City of Cebu", level: "city", adminType: "highly_urbanized_city", regionCode: "0700000000" }
+    ];
+    placeListContext.renderedFeatures = freshPlaceListFeatures;
+
+    placeListAliasNormalizations = 0;
+    placeListEl.geographySearchInput.value = "zzznomatch";
+    placeListContext.renderPlaceList();
+    assert.equal(placeListNodes.placeListTitle.textContent, "0 matches");
+    assert.equal(placeListAliasNormalizations, 4, "first place-list query must normalize each feature once");
+
+    placeListAliasNormalizations = 0;
+    placeListEl.geographySearchInput.value = "paranaque city";
+    placeListContext.renderPlaceList();
+    assert.equal(placeListNodes.placeListTitle.textContent, "1 match");
+    assert.match(placeListEl.placeList.innerHTML, /data-place="1381000001"/);
+    assert.equal(placeListAliasNormalizations, 0, "repeated place-list query must reuse cached feature aliases");
+
+    freshPlaceListFeatures[1].name = "City of Makati";
+    placeListAliasNormalizations = 0;
+    placeListEl.geographySearchInput.value = "makati city";
+    placeListContext.renderPlaceList();
+    assert.equal(placeListNodes.placeListTitle.textContent, "1 match");
+    assert.match(placeListEl.placeList.innerHTML, /data-place="1381000001"/);
+    assert.equal(placeListAliasNormalizations, 1, "mutating one feature name must invalidate only that feature in place-list search");
+  } finally {
+    context.normalizeGeographySearchKey = originalContextNormalize;
+  }
+}
+console.log("Place-list search normalization passed: accent-insensitive names, irregular whitespace, code matching, and zero-match handling");

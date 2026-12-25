@@ -22,6 +22,23 @@ for (const value of [0, "0", " 0 ", "0%"]) {
 }
 assert.equal(context.parseValue(" 1,234.5 "), 1234.5);
 assert.equal(context.parseValue(" 12% "), 12);
+for (const [input, expected] of [
+  [1234.5, 1234.5], [-7, -7], [1e21, 1e21], [1e-7, 1e-7],
+  ["42", 42], ["+42", 42], ["-42", -42], ["007", 7], ["3.14", 3.14], [".5", 0.5], ["-.5", -0.5], ["12.", 12],
+  ["1,234", 1234], ["-1,234,567.89", -1234567.89], ["+12,345", 12345], ["0,012", 12], ["\u00a01,234\u00a0", 1234],
+  ["12.5%", 12.5], ["-3%", -3], ["12 %", 12], ["1,234%", 1234],
+  ["1e3", 1000], ["1.20E+05", 120000], ["-2.5e-3", -0.0025], ["1,234e2", 123400]
+]) {
+  assert.equal(context.parseValue(input), expected, "valid number must keep its value: " + JSON.stringify(input));
+}
+for (const input of [
+  "1,2", "1,23", "12,34", "1234,567", "1,2345", "1,23,456", "1,,234", ",123", "1,234,", "1.234,5", "1.5,000", "1e1,000",
+  ",", ",,,", "0x10", "0X1F", "0b11", "0o17", "1 234", "1\u00a0234", "1, 234", "1 .5", "- 5", "1e 3",
+  "Infinity", "-Infinity", "NaN", "1e309", "-1e309", NaN, Infinity, -Infinity,
+  "1.2.3", ".", "+", "-", "--5", "e5", "1e", "1e+", "1e2.5", "5%%", "%5", "5%,", "5a", "(5)", "1_000", "10n", true, false, {}
+]) {
+  assert(Number.isNaN(context.parseValue(input)), "malformed number must not become a statistic: " + String(input));
+}
 
 vm.runInContext(`
   const ring = (west, south, east, north) => [
@@ -139,7 +156,7 @@ vm.runInContext(`
   assert.equal(distinctScale.colorForValue(100), distinctScale.colors[2]);
 
   state.boundarySource = "generated";
-  for (const latestValue of ["not-a-number", "", "   "]) {
+  for (const latestValue of ["not-a-number", "", "   ", '"1,2"', "0x10"]) {
     parseImportedCsv("psgc_code,name,value\\n0730600000,First row,73\\n0730600000,Latest row," + latestValue,
       { scopeId: "PH", level: "city" });
     const duplicateJoin = buildJoin();
@@ -252,6 +269,38 @@ vm.runInContext(`
 `, context);
 
 console.log("Label and project fixtures passed: CSV/manual precedence, explicit clearing, JSON persistence, and input validation");
+
+vm.runInContext(`{
+  const previous = { ...state }, code = "0730600000";
+  const loadOverride = (override) => validateProjectState({ scopeId: "PH", level: "city", placeOverrides: { [code]: override } }).placeOverrides;
+  try {
+    for (const value of ["12abc", "1,23", "NaN", "Infinity", NaN, Infinity, -Infinity, JSON.parse("1e999"), null, true, {}, [], ["5"]]) {
+      const shown = typeof value + " " + String(value);
+      assert.deepEqual(loadOverride({ label: "  Keep me  ", value }), { [code]: { label: "Keep me" } },
+        "a refused statistic must not discard its label or be stored: " + shown);
+      assert.deepEqual(loadOverride({ label: "", value }), { [code]: { label: "" } },
+        "a refused statistic must not undo an explicitly cleared label: " + shown);
+      assert.deepEqual(loadOverride({ value }), {}, "a refused statistic without a label must leave no entry: " + shown);
+      assert.deepEqual(loadOverride({ label: 5, value }), {}, "an invalid label must still be refused: " + shown);
+    }
+    assert.equal(loadOverride({ label: "x".repeat(200), value: "12abc" })[code].label.length, 160, "preserved labels must stay bounded");
+    assert.deepEqual(loadOverride({ label: "Only" }), { [code]: { label: "Only" } });
+    for (const zero of ["0", 0]) assert.deepEqual(loadOverride({ label: "Zero", value: zero }), { [code]: { label: "Zero", value: "0" } });
+    for (const blank of ["", "   "]) assert.deepEqual(loadOverride({ label: "Cleared", value: blank }), { [code]: { label: "Cleared", value: "" } });
+
+    parseImportedCsv("psgc_code,name,value,annotation\\n0730600000,City of Cebu,73,CSV annotation", { scopeId: "PH", level: "city" });
+    state.labelColumn = "annotation";
+    const feature = generatedAdminFeatures.find((item) => item.code === code);
+    for (const [value, expected] of [["12abc", 73], ["0", 0], ["", undefined]]) {
+      state.placeOverrides = loadOverride({ label: "Keep me", value });
+      const join = buildJoin();
+      assert.equal(join.valueByCode.get(code), expected, "refused values fall back to the import; zero and manual clearing still override it");
+      assert.equal(customLabelForFeature(feature, join), "Keep me");
+    }
+  } finally { Object.assign(state, previous); }
+}`, context);
+
+console.log("Legacy override fixtures passed: refused statistics keep labels, zero, manual clearing, and invalid types");
 
 await vm.runInContext(`(async () => {
   const previous = { ...state }, previousEditor = { ...layoutEditor }, previousDownload = downloadBlob;
@@ -554,28 +603,299 @@ vm.runInContext(`
       document.createElementNS = originalCreate; globalThis.XMLSerializer = originalSerializer; el.mapSvg = originalMap;
     }
 
-    const originalFeatures = generatedAdminFeatures, originalInput = el.geographySearchInput, originalNote = el.densityNote, originalRender = render;
+    const originalFeatures = generatedAdminFeatures, originalInput = el.geographySearchInput, originalNote = el.densityNote, originalOptions = el.geographyOptions, originalStatus = el.searchStatus, originalRender = render;
     generatedAdminFeatures = [...originalFeatures,
       { ...originalFeatures[2], code: "0702201000", name: "San Jose" },
-      { ...originalFeatures[2], code: "0702202000", name: "San Jose" }];
-    el.geographySearchInput = { value: " 0730600000 " }; el.densityNote = { textContent: "" };
+      { ...originalFeatures[2], code: "0702202000", name: "San Jose" },
+      { ...originalFeatures[2], code: "1380500000", name: "Las Piñas" },
+      { ...originalFeatures[2], code: "1380500000", name: "Las Piñas" },
+      { ...originalFeatures[2], code: "1381000000", name: "City of Parañaque" },
+      { ...originalFeatures[2], code: "1705109000", name: "Sablayan", adminType: "municipality" },
+      { ...originalFeatures[2], code: "0702205000", name: "City of Talisay", adminType: "component_city" },
+      { ...originalFeatures[2], code: "0702206000", name: "Talisay", adminType: "municipality" },
+      { ...originalFeatures[2], level: "barangay", adminType: "", cityCode: "0730600000", code: "0730600099", name: "City of Joy" },
+      { ...originalFeatures[2], code: "0702203000", name: "San Niño" },
+      { ...originalFeatures[2], code: "0702204000", name: "San Nino" },
+      { ...originalFeatures[2], code: "0702299999", name: "0730600000" }];
+    el.geographySearchInput = { value: " 0730600000 " }; el.densityNote = { textContent: "" }; el.geographyOptions = { innerHTML: "" }; el.searchStatus = { textContent: "" };
     let searchRenders = 0; render = () => { searchRenders++; };
     try {
       state.boundarySource = "generated"; state.scopeId = "PH"; state.level = "province"; state.selectedCode = null;
       selectSearchedGeography();
-      assert.equal(state.selectedCode, "0730600000", "exact PSGC search must select the matching geography");
+      assert.equal(state.selectedCode, "0730600000", "exact PSGC search must select the matching geography and take precedence over names");
       assert.equal(state.scopeId, "REG-0700000000");
       assert.equal(state.level, "city");
       assert.equal(el.geographySearchInput.value, "");
       assert.equal(searchRenders, 1);
+
+      state.selectedCode = null; el.geographySearchInput.value = " 0702200000 ";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "0702200000", "exact code search must select colliding province directly");
+      assert.equal(state.level, "province");
+      assert.equal(searchRenders, 2);
+
       state.selectedCode = null; el.geographySearchInput.value = "San Jose";
       selectSearchedGeography();
       assert.equal(state.selectedCode, null, "ambiguous names must not silently select one place");
-      assert.equal(searchRenders, 1);
+      assert.equal(searchRenders, 2);
       assert.equal(el.geographySearchInput.value, "San Jose");
       assert(el.densityNote.textContent.includes("Several places"));
+      assert(el.searchStatus.textContent.includes("Several places"));
+
+      for (const collidingCebu of ["Cebu", "  cebu  "]) {
+        state.selectedCode = null; el.densityNote.textContent = ""; el.searchStatus.textContent = "";
+        el.geographySearchInput.value = collidingCebu;
+        selectSearchedGeography();
+        assert.equal(state.selectedCode, null, "city/province alias collision must require explicit disambiguation: " + collidingCebu);
+        assert.equal(searchRenders, 2);
+        assert.equal(el.geographySearchInput.value, collidingCebu);
+        assert(el.densityNote.textContent.includes("Several places"));
+        assert(el.searchStatus.textContent.includes("Several places"));
+      }
+
+      state.selectedCode = null; el.geographySearchInput.value = "City of Cebu";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "0730600000", "exact full official city name must disambiguate city/province collision");
+      assert.equal(searchRenders, 3);
+
+      state.selectedCode = null; el.geographySearchInput.value = "Cebu City";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "0730600000", "unambiguous city alias must select the city");
+      assert.equal(searchRenders, 4);
+
+      state.selectedCode = null; el.densityNote.textContent = ""; el.searchStatus.textContent = "";
+      el.geographySearchInput.value = "  Las\t\u00a0  Pinas  ";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "1380500000", "accent-insensitive exact name with irregular whitespace must select unique deduped code");
+      assert.equal(searchRenders, 5);
+
+      state.selectedCode = null; el.geographySearchInput.value = "City of Las Piñas";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "1380500000", "City of alias with accents must select matching city");
+      assert.equal(searchRenders, 6);
+
+      state.selectedCode = null; el.geographySearchInput.value = "Las Pinas City";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "1380500000", "City suffix alias without accents must select matching city");
+      assert.equal(searchRenders, 7);
+
+      for (const paranaqueQuery of ["City   of   Paranaque", "Paranaque", "Parañaque", "  Paran\u0303aque\t  City  ", "Paranaque City"]) {
+        state.selectedCode = null; el.searchStatus.textContent = "";
+        el.geographySearchInput.value = paranaqueQuery;
+        selectSearchedGeography();
+        assert.equal(state.selectedCode, "1381000000", "exact normalized Parañaque variant must select City of Parañaque: " + paranaqueQuery);
+      }
+      assert.equal(searchRenders, 12);
+
+      state.selectedCode = null; el.geographySearchInput.value = "Municipality of Sablayan";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "1705109000", "exact Municipality of alias must select matching municipality");
+      assert.equal(searchRenders, 13);
+
+      state.selectedCode = null; el.densityNote.textContent = ""; el.searchStatus.textContent = "";
+      el.geographySearchInput.value = "Talisay";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, null, "city/municipality alias collision must require explicit disambiguation");
+      assert.equal(searchRenders, 13);
+      assert(el.searchStatus.textContent.includes("Several places"));
+
+      state.selectedCode = null; el.geographySearchInput.value = "City of Talisay";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "0702205000", "exact full official name must select the city");
+      assert.equal(searchRenders, 14);
+
+      state.selectedCode = null; el.geographySearchInput.value = "Talisay City";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "0702205000", "City alias must select only the city");
+      assert.equal(searchRenders, 15);
+
+      state.selectedCode = null; el.geographySearchInput.value = "Municipality of Talisay";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "0702206000", "Municipality of alias must select only the municipality");
+      assert.equal(searchRenders, 16);
+
+      state.selectedCode = null; el.geographySearchInput.value = "City of Joy";
+      selectSearchedGeography();
+      assert.equal(state.selectedCode, "0730600099", "barangays must still match their exact official name");
+      assert.equal(searchRenders, 17);
+
+      for (const nonExactQuery of ["Parana", "Paranaq", "Paranyake", "City of Parana", "Paranaque Cit", "Las Pina", "Pinas", "Cebu Cit", "Sablayan City", "City of Sablayan", "Municipality of Paranaque", "Joy", "Joy City"]) {
+        state.selectedCode = null; el.searchStatus.textContent = "";
+        el.geographySearchInput.value = nonExactQuery;
+        selectSearchedGeography();
+        assert.equal(state.selectedCode, null, "partial, fuzzy, or wrong-admin-type query must never auto-select: " + nonExactQuery);
+        assert.equal(searchRenders, 17);
+        assert.match(el.searchStatus.textContent, /No exact match/);
+      }
+
+      for (const ambiguousQuery of ["San Nino", "San Niño", "  san\t  nin\u0303o  "]) {
+        state.selectedCode = null; el.densityNote.textContent = ""; el.searchStatus.textContent = "";
+        el.geographySearchInput.value = ambiguousQuery;
+        selectSearchedGeography();
+        assert.equal(state.selectedCode, null, "names that collide across distinct codes after normalization must be refused: " + ambiguousQuery);
+        assert.equal(searchRenders, 17);
+        assert(el.densityNote.textContent.includes("Several places"));
+        assert(el.searchStatus.textContent.includes("Several places"));
+      }
+
+      for (const nonMatchingCode of ["13805 00000", "13805\u030100000", "\u0301"]) {
+        state.selectedCode = null; el.searchStatus.textContent = "";
+        el.geographySearchInput.value = nonMatchingCode;
+        selectSearchedGeography();
+        assert.equal(state.selectedCode, null, "codes with internal whitespace or combining marks must not match: " + nonMatchingCode);
+        assert.match(el.searchStatus.textContent, /No exact match/);
+      }
+
+      for (const paranaqueSuggestion of ["  paranaque  ", "  paranaque\tcity  "]) {
+        el.geographySearchInput.value = paranaqueSuggestion;
+        updateGeographySuggestions();
+        assert.match(el.geographyOptions.innerHTML, /value="1381000000"/);
+        assert.match(el.geographyOptions.innerHTML, /City of Parañaque/);
+        assert.equal(el.searchStatus.textContent, "");
+      }
+
+      el.geographySearchInput.value = "  cebu  ";
+      updateGeographySuggestions();
+      assert.match(el.geographyOptions.innerHTML, /value="0702200000"[^>]*>Cebu · Province/);
+      assert.match(el.geographyOptions.innerHTML, /value="0730600000"[^>]*>City of Cebu · Highly urbanized city/);
+
+      el.geographySearchInput.value = "  las\t  pinas  ";
+      updateGeographySuggestions();
+      assert.equal((el.geographyOptions.innerHTML.match(/value="1380500000"/g) || []).length, 1, "suggestions must dedup duplicate records by code");
+
+      el.geographySearchInput.value = "Las Pin\u0303as";
+      updateGeographySuggestions();
+      assert.equal((el.geographyOptions.innerHTML.match(/value="1380500000"/g) || []).length, 1, "decomposed combining marks must match precomposed place names");
+
+      for (const emptyQuery of ["\u0301", "Nonexistent place"]) {
+        el.geographySearchInput.value = emptyQuery;
+        updateGeographySuggestions();
+        assert.equal(el.geographyOptions.innerHTML, "", "non-matching and combining-mark-only queries must return no suggestions");
+        assert.match(el.searchStatus.textContent, /No results in the available places/);
+      }
+
+      generatedAdminFeatures = Array.from({ length: 95 }, (_, index) => ({
+        ...originalFeatures[2], code: String(1390000000 + index), name: index % 2 ? "Las Piñas " + index : "Las Pinas " + index
+      }));
+      el.geographySearchInput.value = "  las   pinas  ";
+      updateGeographySuggestions();
+      assert.equal((el.geographyOptions.innerHTML.match(/<option /g) || []).length, 80, "normalized suggestions must preserve the 80-item cap");
+
+      assert(geographyAliasCache instanceof WeakMap, "alias cache must use a WeakMap so removed feature objects are not retained");
+      assert.deepEqual(geographyNameAliases(null), []);
+      assert(Object.isFrozen(geographyNameAliases(null)), "empty alias arrays must be immutable");
+      assert.deepEqual(geographyNameAliases({ name: " \u0301 ", level: "city", adminType: "component_city" }), []);
+      assert.deepEqual(geographyNameAliases({ name: "City of Joy", level: "barangay", adminType: "" }), ["city of joy"]);
+      assert.deepEqual(geographyNameAliases({ name: "City of Cebu", level: "city", adminType: "highly_urbanized_city" }), ["city of cebu", "cebu", "cebu city"]);
+      assert.deepEqual(geographyNameAliases({ name: "Cebu City", level: "city", adminType: "highly_urbanized_city" }), ["cebu city", "cebu", "city of cebu"]);
+      assert.deepEqual(geographyNameAliases({ name: "Las Piñas", level: "city", adminType: "highly_urbanized_city" }), ["las pinas", "city of las pinas", "las pinas city"]);
+      assert.deepEqual(geographyNameAliases({ name: "Sablayan", level: "city", adminType: "municipality" }), ["sablayan", "municipality of sablayan"]);
+      assert.deepEqual(geographyNameAliases({ name: "Municipality of Talisay", level: "city", adminType: "municipality" }), ["municipality of talisay", "talisay"]);
+
+      const mutableFeature = { code: "0702290001", name: "City of Joy", level: "barangay", adminType: "" };
+      const initialAliases = geographyNameAliases(mutableFeature);
+      assert(Object.isFrozen(initialAliases), "cached alias arrays must be frozen and immutable");
+      assert.throws(() => { "use strict"; initialAliases.push("mutated"); }, TypeError, "mutating a cached alias array must fail");
+      assert.equal(geographyNameAliases(mutableFeature), initialAliases, "unchanged feature metadata must reuse the exact cached alias array");
+      mutableFeature.level = "city";
+      const cityAliases = geographyNameAliases(mutableFeature);
+      assert.notEqual(cityAliases, initialAliases, "changing feature level must invalidate cached aliases");
+      assert.deepEqual(cityAliases, ["city of joy", "joy", "joy city"]);
+      mutableFeature.name = "Joy";
+      mutableFeature.adminType = "municipality";
+      const muniAliases = geographyNameAliases(mutableFeature);
+      assert.notEqual(muniAliases, cityAliases, "changing feature name/adminType must invalidate cached aliases");
+      assert.deepEqual(muniAliases, ["joy", "municipality of joy"]);
+      mutableFeature.adminType = "component_city";
+      assert.deepEqual(geographyNameAliases(mutableFeature), ["joy", "city of joy", "joy city"]);
+      delete mutableFeature.adminType;
+      assert.deepEqual(geographyNameAliases(mutableFeature), ["joy"]);
+      const replacementFeature = { ...mutableFeature };
+      assert.notEqual(geographyNameAliases(replacementFeature), geographyNameAliases(mutableFeature), "replacing a feature object must compute its own cache entry");
+
+      let dynamicName = "Alpha";
+      const nonPrimitiveNameFeature = { code: "0702290002", name: { toString() { return dynamicName; } }, level: "city", adminType: "municipality" };
+      assert.deepEqual(geographyNameAliases(nonPrimitiveNameFeature), ["alpha", "municipality of alpha"]);
+      assert.equal(geographyAliasCache.has(nonPrimitiveNameFeature), false, "non-primitive metadata must bypass the alias cache");
+      dynamicName = "Beta";
+      assert.deepEqual(geographyNameAliases(nonPrimitiveNameFeature), ["beta", "municipality of beta"]);
+
+      const syntheticCount = 42026;
+      const syntheticBarangays = Array.from({ length: syntheticCount }, (_, index) => ({
+        code: String(9000000000 + index),
+        name: "Barangay " + index,
+        level: "barangay",
+        adminType: "",
+        regionCode: "0700000000",
+        cityCode: "0730600000",
+        regionName: "Central Visayas",
+        cityName: "City of Cebu"
+      }));
+      const originalNormalize = normalizeGeographySearchKey;
+      let normalizeCalls = 0;
+      normalizeGeographySearchKey = (value) => { normalizeCalls++; return originalNormalize(value); };
+      try {
+        generatedAdminFeatures = syntheticBarangays;
+        const rendersBeforeScale = searchRenders;
+        const totalWithoutCache = syntheticCount * 4;
+        let featureWorkTotal = 0;
+
+        normalizeCalls = 0; el.geographySearchInput.value = "zzznomatch";
+        updateGeographySuggestions();
+        assert.equal(el.geographyOptions.innerHTML, "");
+        assert.equal(normalizeCalls, 1 + syntheticCount, "first full scan must normalize each synthetic feature once plus the query");
+        featureWorkTotal += normalizeCalls - 1;
+
+        normalizeCalls = 0; el.geographySearchInput.value = "zzznomatch-again";
+        updateGeographySuggestions();
+        assert.equal(el.geographyOptions.innerHTML, "");
+        assert.equal(normalizeCalls, 1, "repeated non-matching suggestion query must reuse cached aliases with zero feature normalizations");
+        featureWorkTotal += normalizeCalls - 1;
+
+        normalizeCalls = 0; el.geographySearchInput.value = "barangay 42025";
+        updateGeographySuggestions();
+        assert.match(el.geographyOptions.innerHTML, /value="9000042025"/);
+        assert.equal(normalizeCalls, 1, "subsequent matching suggestion query must reuse cached aliases with zero feature normalizations");
+        featureWorkTotal += normalizeCalls - 1;
+
+        state.selectedCode = null;
+        normalizeCalls = 0; el.geographySearchInput.value = "Barangay 42025";
+        selectSearchedGeography();
+        assert.equal(state.selectedCode, "9000042025");
+        assert.equal(searchRenders, rendersBeforeScale + 1);
+        assert.equal(normalizeCalls, 1, "exact-name selection must reuse cached aliases with zero feature normalizations");
+        featureWorkTotal += normalizeCalls - 1;
+
+        assert.equal(featureWorkTotal, syntheticCount, "four full-country queries must perform alias normalization work once per feature instead of per query");
+        assert(featureWorkTotal < totalWithoutCache);
+
+        state.selectedCode = null;
+        normalizeCalls = 0; el.geographySearchInput.value = "9000042025";
+        selectSearchedGeography();
+        assert.equal(state.selectedCode, "9000042025");
+        assert.equal(searchRenders, rendersBeforeScale + 2);
+        assert.equal(normalizeCalls, 1, "exact code-first selection must avoid alias normalization");
+
+        syntheticBarangays[syntheticCount - 1].name = "Bagong Silang 42025";
+        normalizeCalls = 0; el.geographySearchInput.value = "bagong silang 42025";
+        updateGeographySuggestions();
+        assert.match(el.geographyOptions.innerHTML, /value="9000042025"[^>]*>Bagong Silang 42025/);
+        assert.equal(normalizeCalls, 2, "mutating one feature name must recompute only that one feature plus the query");
+
+        syntheticBarangays[syntheticCount - 1] = { ...syntheticBarangays[syntheticCount - 1], name: "Bagong Silang Replaced" };
+        normalizeCalls = 0; el.geographySearchInput.value = "bagong silang replaced";
+        updateGeographySuggestions();
+        assert.match(el.geographyOptions.innerHTML, /value="9000042025"[^>]*>Bagong Silang Replaced/);
+        assert.equal(normalizeCalls, 2, "replacing one feature object must recompute only the replacement plus the query");
+
+        generatedAdminFeatures = [{ code: "9000000000", name: "Fresh Barangay", level: "barangay", adminType: "" }];
+        assert.equal(geographyAliasCache.has(syntheticBarangays[0]), true, "WeakMap entries track objects only while referenced");
+        assert.equal(geographyNameAliases(generatedAdminFeatures[0])[0], "fresh barangay");
+      } finally {
+        normalizeGeographySearchKey = originalNormalize;
+      }
     } finally {
-      generatedAdminFeatures = originalFeatures; el.geographySearchInput = originalInput; el.densityNote = originalNote; render = originalRender;
+      generatedAdminFeatures = originalFeatures; el.geographySearchInput = originalInput; el.densityNote = originalNote; el.geographyOptions = originalOptions; el.searchStatus = originalStatus; render = originalRender;
     }
   }
 `, context);

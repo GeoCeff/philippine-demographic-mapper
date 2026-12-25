@@ -51,6 +51,7 @@ function queueProjectSession(event) {
 
 async function flushProjectSession() {
   clearTimeout(projectSession.timer);
+  projectSession.timer = null;
   if (!projectSession.ready || projectSession.applying || projectSession.clearing) return;
   const payload = projectPayload(), signature = projectEditSignature(payload);
   const changed = signature !== projectSession.signature;
@@ -67,6 +68,7 @@ async function flushProjectSession() {
   const durableSignature = signature + "|" + JSON.stringify(payload.state.camera);
   if ((!changed && !projectSession.dirty) || durableSignature === projectSession.durableSignature) { projectSession.pending = false; updateProjectSessionStatus(); return; }
   const revision = ++projectSession.revision;
+  projectSession.durableSignature = "";
   projectSession.pending = true;
   updateProjectSessionStatus();
   try {
@@ -82,7 +84,12 @@ async function flushProjectSession() {
     if (revision !== projectSession.revision) return;
     projectSession.recoveryOk = false;
     projectSession.message = `${error.message || "Local recovery failed."} Save a project file to keep your work.`;
-  } finally { if (revision === projectSession.revision) { projectSession.pending = false; updateProjectSessionStatus(); } }
+  } finally {
+    if (revision === projectSession.revision) {
+      projectSession.pending = Boolean(projectSession.timer) && projectEditSignature() + "|" + JSON.stringify(captureProjectCamera()) !== durableSignature;
+      updateProjectSessionStatus();
+    }
+  }
 }
 
 function applySessionState(settings, drafts = []) {
@@ -204,6 +211,7 @@ function bindProjectSession() {
     const signature = projectEditSignature(), camera = JSON.stringify(captureProjectCamera()), hadPending = projectSession.pending;
     let cleared = false;
     clearTimeout(projectSession.timer);
+    projectSession.timer = null;
     projectSession.clearing = true;
     projectSession.revision++;
     try {

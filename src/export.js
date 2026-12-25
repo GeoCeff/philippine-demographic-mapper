@@ -55,10 +55,19 @@ async function exportRaster(type) {
 function exportPng() { return exportRaster("image/png"); }
 function exportJpeg() { return exportRaster("image/jpeg"); }
 
-function downloadCurrentMap() {
-  if (el.exportFormatSelect.value === "svg") return exportSvg();
-  if (el.exportFormatSelect.value === "html") return exportInteractive();
-  return el.exportFormatSelect.value === "jpeg" ? exportJpeg() : exportPng();
+async function downloadCurrentMap() {
+  if (exportBusy()) return;
+  singleExportInFlight = true;
+  try {
+    syncExportBusyState();
+    const format = el.exportFormatSelect.value;
+    if (format === "svg") return await exportSvg();
+    if (format === "html") return await exportInteractive();
+    return await (format === "jpeg" ? exportJpeg() : exportPng());
+  } finally {
+    singleExportInFlight = false;
+    syncExportBusyState();
+  }
 }
 
 function printMap() {
@@ -240,7 +249,7 @@ function exportImportIssues() {
   }));
 
   downloadBlob(
-    new Blob([`${rowsToCsv(headers, rows)}\n`], { type: "text/csv;charset=utf-8" }),
+    new Blob([`${rowsToCsv(headers, rows, { spreadsheetSafe: true })}\n`], { type: "text/csv;charset=utf-8" }),
     `${slugify(state.projectName || "demographic-map")}-match-issues.csv`
   );
 }
@@ -416,11 +425,10 @@ function validateProjectState(value) {
       if (!/^(?:\d{10}|NAMRIA_[A-Za-z0-9_]+)$/.test(code) || !override || typeof override !== "object" || Array.isArray(override)) continue;
       const entry = {};
       if (typeof override.label === "string") entry.label = override.label.trim().slice(0, 160);
-      if (Object.hasOwn(override, "value")) {
-        if (!["string", "number"].includes(typeof override.value)) continue;
+      // A refused value is left out, not stored as blank: blank means the statistic was cleared by hand.
+      if (Object.hasOwn(override, "value") && ["string", "number"].includes(typeof override.value)) {
         const text = String(override.value).trim();
-        if (text && !Number.isFinite(parseValue(text))) continue;
-        entry.value = text;
+        if (!text || Number.isFinite(parseValue(text))) entry.value = text;
       }
       if (Object.keys(entry).length) loaded.placeOverrides[code] = entry;
     }
@@ -442,6 +450,23 @@ function downloadBlob(blob, filename) {
 }
 
 let batchExportJob = null;
+let singleExportInFlight = false;
+
+function exportBusy() {
+  return singleExportInFlight || Boolean(batchExportJob);
+}
+
+function syncExportBusyState() {
+  const busy = exportBusy();
+  if (el.downloadMapButton) {
+    el.downloadMapButton.disabled = busy;
+    if (busy) el.downloadMapButton.setAttribute?.("aria-busy", "true");
+    else el.downloadMapButton.removeAttribute?.("aria-busy");
+  }
+  if (el.batchExportButton && el.batchScopesSelect) {
+    el.batchExportButton.disabled = busy || el.exportFormatSelect?.value === "html" || !el.batchScopesSelect.children.length;
+  }
+}
 const zipCrcTable = Uint32Array.from({ length: 256 }, (_, byte) => {
   let crc = byte;
   for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
@@ -536,12 +561,13 @@ async function loadBatchBarangays(scope, signal) {
 }
 
 async function exportScopeBatch() {
-  if (batchExportJob) return;
+  if (exportBusy()) return;
   const ids = [...el.batchScopesSelect.selectedOptions].map((option) => option.value), scopes = ids.map((id) => getScopes().find((scope) => scope.id === id));
   if (!scopes.length || scopes.some((scope) => !scope)) { exportStatus("Choose at least one area to export."); return; }
   if (el.exportFormatSelect.value === "html") { exportStatus("Choose PNG, JPEG or SVG for an area ZIP. Web pages are exported one at a time."); return; }
   if (scopes.length > 100) { exportStatus("Choose up to 100 areas per ZIP."); return; }
   const controller = new AbortController(); batchExportJob = controller;
+  syncExportBusyState();
   const settings = JSON.parse(JSON.stringify(Object.fromEntries(PROJECT_STATE_KEYS.map((key) => [key, state[key]])))), selected = state.selectedCode, camera = mapViewBox ? [...mapViewBox] : null, arranging = layoutEditor.enabled;
   const previousApplying = typeof projectSession !== "undefined" ? projectSession.applying : false;
   const files = [], manifest = { exportedAt: new Date().toISOString(), format: el.exportFormatSelect.value, maps: [], caveat: "Borders are approximate and are not legal boundaries. Each map is fitted separately; scales may differ." };
@@ -582,6 +608,6 @@ async function exportScopeBatch() {
   finally {
     Object.assign(state, settings); state.selectedCode = selected; mapViewBox = camera; layoutEditor.enabled = arranging;
     try { if (typeof projectSession !== "undefined") projectSession.applying = true; render(); }
-    finally { if (typeof projectSession !== "undefined") projectSession.applying = previousApplying; batchExportJob = null; el.batchProgressDialog.close(); }
+    finally { if (typeof projectSession !== "undefined") projectSession.applying = previousApplying; batchExportJob = null; syncExportBusyState(); el.batchProgressDialog.close(); }
   }
 }
