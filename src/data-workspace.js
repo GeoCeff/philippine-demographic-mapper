@@ -292,6 +292,13 @@ function bindDataWorkspaceEvents() {
   });
   byId("dataTableSearch").addEventListener("input", (event) => { dataWorkspace.tableQuery = event.target.value; dataWorkspace.tablePage = 0; renderLinkedDataTable(); });
   byId("dataTableFilter").addEventListener("change", (event) => { dataWorkspace.tableFilter = event.target.value; dataWorkspace.tablePage = 0; renderLinkedDataTable(); });
+  byId("dataTableReset").addEventListener("click", () => {
+    byId("dataTableSearch").value = dataWorkspace.tableQuery = "";
+    byId("dataTableFilter").value = dataWorkspace.tableFilter = "all";
+    dataWorkspace.tablePage = 0;
+    renderLinkedDataTable();
+    byId("dataTableSearch").focus();
+  });
   for (const [id, amount] of [["dataTablePrevious", -1], ["dataTableNext", 1]]) byId(id).addEventListener("click", () => { dataWorkspace.tablePage += amount; renderLinkedDataTable(); });
   byId("linkedDataTable").addEventListener("click", (event) => {
     const code = event.target.closest("[data-select-data-place]")?.dataset.selectDataPlace;
@@ -300,6 +307,7 @@ function bindDataWorkspaceEvents() {
   byId("linkedDataTable").addEventListener("change", (event) => {
     const input = event.target, code = input.dataset.dataCode;
     if (!code) return;
+    lastTableMarkup = ""; // A rejected edit must also restore the saved value.
     if (input.dataset.dataCategory) {
       if (input.value) state.placeCategories[code] = input.value; else delete state.placeCategories[code];
     } else if (input.dataset.dataColumn) {
@@ -476,16 +484,34 @@ function renderDataWorkspace(join) {
   renderLinkedDataTable(join);
 }
 
+let lastTableMarkup = "";
+
 function renderLinkedDataTable(join = buildJoin()) {
   const container = document.getElementById("linkedDataTable"); if (!container) return;
   const query = normalizePlaceName(dataWorkspace.tableQuery), categories = state.mapMode === "categories", comparison = state.comparison?.enabled;
+  const counts = { all: 0, mapped: 0, missing: 0, selected: 0 };
+  const filter = dataWorkspace.tableFilter;
   const rows = [...new Map(getVisibleFeatures().map((feature) => [feature.code, feature])).values()].filter((feature) => {
+    if (query && !normalizePlaceName(`${feature.name} ${feature.code} ${featurePath(feature)}`).includes(query)) return false;
     const hasValue = categories ? Boolean(state.placeCategories[feature.code]) : join.valueByCode.has(feature.code);
-    return (!query || normalizePlaceName(`${feature.name} ${feature.code} ${featurePath(feature)}`).includes(query)) && (dataWorkspace.tableFilter === "all" || dataWorkspace.tableFilter === "selected" && feature.code === state.selectedCode || dataWorkspace.tableFilter === "missing" && !hasValue || dataWorkspace.tableFilter === "mapped" && hasValue);
+    const status = hasValue ? "mapped" : "missing", selected = feature.code === state.selectedCode;
+    counts.all++;
+    counts[status]++;
+    if (selected) counts.selected++;
+    return filter === "all" || filter === status || (filter === "selected" && selected);
   });
+  for (const option of document.getElementById("dataTableFilter").options ?? []) {
+    const label = `${option.textContent} (${counts[option.value].toLocaleString()})`;
+    if (option.label !== label) option.label = label;
+  }
+  document.getElementById("dataTableReset").hidden = !dataWorkspace.tableQuery && filter === "all";
   const size = document.getElementById("tableView")?.hidden === false ? 50 : 20, pages = Math.max(1, Math.ceil(rows.length / size)); dataWorkspace.tablePage = clamp(dataWorkspace.tablePage, 0, pages - 1);
   const page = rows.slice(dataWorkspace.tablePage * size, (dataWorkspace.tablePage + 1) * size);
-  document.getElementById("dataTableCount").textContent = `${rows.length.toLocaleString()} matching places · page ${dataWorkspace.tablePage + 1} of ${pages}. Edits apply on leaving a cell; selecting a place links to the map.`;
+  const empty = !counts.all ? (query ? "No places in this area match your search." : "No places in this area.")
+    : filter === "selected" ? "No selected place in these results." : `No places in these results are ${filter === "mapped" ? "mapped" : "missing data"}.`;
+  document.getElementById("dataTableStatus").textContent = rows.length
+    ? `${rows.length.toLocaleString()} matching ${rows.length === 1 ? "place" : "places"} · page ${dataWorkspace.tablePage + 1} of ${pages}. Edits apply on leaving a cell. Selecting a place links to the map.`
+    : empty;
   const cell = (feature) => {
     const row = join.importedRowByCode.get(feature.code), value = join.valueByCode.get(feature.code);
     if (categories) return `<td><select data-data-code="${escapeAttr(feature.code)}" data-data-category="true" aria-label="Category for ${escapeAttr(feature.name)}"><option value="">Unassigned</option>${state.categoryGroups.map((group) => `<option value="${escapeAttr(group.id)}"${state.placeCategories[feature.code] === group.id ? " selected" : ""}>${escapeHtml(group.name)}</option>`).join("")}</select></td>`;
@@ -493,6 +519,10 @@ function renderLinkedDataTable(join = buildJoin()) {
     const raw = state.placeOverrides[feature.code]?.value ?? row?.[state.valueColumn] ?? (state.builtInData ? join.rawValueByCode.get(feature.code) : "") ?? "";
     return `<td><input type="text" inputmode="decimal" maxlength="120" aria-label="Statistic for ${escapeAttr(feature.name)}" data-data-code="${escapeAttr(feature.code)}" value="${escapeAttr(raw)}"></td>`;
   };
-  container.innerHTML = `<table class="review-table"><caption>Editable data for this map area</caption><thead><tr><th scope="col">Place</th><th scope="col">Code</th>${comparison && !categories ? `<th scope="col">${escapeHtml(state.comparison.baselinePeriod)}</th><th scope="col">${escapeHtml(state.comparison.currentPeriod)}</th><th scope="col">Change</th>` : `<th scope="col">${categories ? "Category" : "Statistic"}</th>`}</tr></thead><tbody>${page.map((feature) => `<tr${feature.code === state.selectedCode ? ' aria-current="true"' : ""}><th scope="row"><button type="button" class="text-button" data-select-data-place="${escapeAttr(feature.code)}">${escapeHtml(feature.name)}</button><small>${escapeHtml(featurePath(feature))}</small></th><td>${escapeHtml(feature.code)}</td>${cell(feature)}</tr>`).join("") || `<tr><td colspan="5">No places match these filters.</td></tr>`}</tbody></table>`;
+  const markup = `<table class="review-table"><caption>Editable data for this map area</caption><thead><tr><th scope="col">Place</th><th scope="col">Code</th>${comparison && !categories ? `<th scope="col">${escapeHtml(state.comparison.baselinePeriod)}</th><th scope="col">${escapeHtml(state.comparison.currentPeriod)}</th><th scope="col">Change</th>` : `<th scope="col">${categories ? "Category" : "Statistic"}</th>`}</tr></thead><tbody>${page.map((feature) => `<tr${feature.code === state.selectedCode ? ' aria-current="true"' : ""}><th scope="row"><button type="button" class="text-button" data-select-data-place="${escapeAttr(feature.code)}">${escapeHtml(feature.name)}</button><small>${escapeHtml(featurePath(feature))}</small></th><td>${escapeHtml(feature.code)}</td>${cell(feature)}</tr>`).join("") || `<tr><td colspan="${comparison && !categories ? 5 : 3}">${escapeHtml(empty)}</td></tr>`}</tbody></table>`;
+  if (markup !== lastTableMarkup) {
+    container.innerHTML = markup;
+    lastTableMarkup = markup;
+  }
   document.getElementById("dataTablePrevious").disabled = dataWorkspace.tablePage === 0; document.getElementById("dataTableNext").disabled = dataWorkspace.tablePage + 1 >= pages;
 }
