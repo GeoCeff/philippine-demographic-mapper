@@ -39,8 +39,33 @@ for (let run = 0; run < 35; run++) {
   }
 }
 assert(breaks([-Number.MAX_VALUE, -1, 0, 1, Number.MAX_VALUE], 3).every(Number.isFinite));
+assert.deepEqual(breaks([1, 2, 3], 1), []);
+assert.deepEqual(breaks([1, 2, 3], 0), []);
+assert.deepEqual(breaks([1, 2, 3], NaN), []);
+assert.deepEqual(breaks([1, 2, 3], 3), [1, 2]);
+assert.deepEqual(breaks([1, 2, 3], 5), [1, 2]);
+assert.deepEqual(breaks([NaN, -Infinity, 1, 2, 3, 100, 101, 102, Infinity], 2), [3]);
+assert.deepEqual(breaks(["x", 1, 2, 3, 100, 101, 102, null], 2), [3]);
+
+const mutable = [1, 2, 3, 100, 101, 102];
+const firstMutable = breaks(mutable, 2);
+assert.deepEqual(firstMutable, [3]);
+firstMutable[0] = -999;
+assert.deepEqual(breaks(mutable, 2), [3], "mutating returned thresholds must not corrupt cache");
+mutable[2] = 99;
+assert.deepEqual(breaks(mutable, 2), [2], "mutating input array in place must invalidate cache");
+assert.equal(breaks(mutable, 3).length, 2, "changing class count must invalidate cache");
+mutable.push(500);
+assert.deepEqual(breaks(mutable, 2), [102], "changing input length must invalidate cache");
+
 const large = Array.from({ length: 42_026 }, (_, i) => i * i / 100);
+const expectedLarge = [1539832.81, 3755068.84, 6236507.29, 8900675.56, 11708030.89, 14633685.16];
 const started = performance.now(), result = breaks(large, 7);
+const coldMs = performance.now() - started;
 assert.equal(result.length, 6);
+assert.deepEqual(result, expectedLarge);
 assert(result.every((value, i) => Number.isFinite(value) && (!i || value > result[i - 1])));
-console.log(`Natural breaks passed: exhaustive optimality, duplicates, extremes and 42,026 values (${Math.round(performance.now() - started)}ms).`);
+const cachedStarted = performance.now(), cachedResult = breaks(large, 7);
+const cachedMs = performance.now() - cachedStarted;
+assert.deepEqual(cachedResult, expectedLarge);
+console.log(`Natural breaks passed: exhaustive optimality, duplicates, extremes, mutation and 42,026 values (cold ${Math.round(coldMs)}ms, cached ${cachedMs.toFixed(2)}ms).`);

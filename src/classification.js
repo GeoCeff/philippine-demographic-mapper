@@ -179,19 +179,68 @@ function legendLabels(min, max, thresholds) {
   return [min, ...thresholds, max].map((value) => formatNumber(value));
 }
 
-let naturalBreakCache = { key: "", thresholds: [] };
+let naturalBreakCache = { count: NaN, values: null, thresholds: [] };
+function matchesCachedValues(sortedValues, cachedValues) {
+  const length = sortedValues.length;
+  if (!cachedValues || cachedValues.length !== length) return false;
+  for (let i = 0; i < length; i++) {
+    if (sortedValues[i] !== cachedValues[i]) return false;
+  }
+  return true;
+}
+
+function solveNaturalBreaks(left, right, start, end, previous, current, split, sum, squared, weight) {
+  if (left > right) return;
+  const middle = (left + right) >> 1;
+  const sumRight = sum[middle];
+  const squaredRight = squared[middle];
+  const weightRight = weight[middle];
+  const limit = end < middle - 1 ? end : middle - 1;
+  let bestCost = Infinity;
+  let best = start;
+  for (let i = start; i <= limit; i++) {
+    const total = sumRight - sum[i];
+    const variance = squaredRight - squared[i] - (total * total) / (weightRight - weight[i]);
+    const candidate = previous[i] + (variance > 0 ? variance : 0);
+    if (candidate < bestCost) {
+      bestCost = candidate;
+      best = i;
+    }
+  }
+  current[middle] = bestCost;
+  split[middle] = best;
+  solveNaturalBreaks(left, middle - 1, start, best, previous, current, split, sum, squared, weight);
+  solveNaturalBreaks(middle + 1, right, best, end, previous, current, split, sum, squared, weight);
+}
+
 function naturalBreakThresholds(sortedValues, count) {
-  const key = `${count}:${sortedValues.join(",")}`;
-  if (naturalBreakCache.key === key) return naturalBreakCache.thresholds.slice();
+  const isArray = Array.isArray(sortedValues);
+  if (isArray && naturalBreakCache.count === count && matchesCachedValues(sortedValues, naturalBreakCache.values)) {
+    return naturalBreakCache.thresholds.slice();
+  }
   const values = [], weights = [];
-  for (const value of sortedValues) {
-    if (!Number.isFinite(value)) continue;
-    if (values.at(-1) === value) weights[weights.length - 1]++;
-    else { values.push(value); weights.push(1); }
+  let lastValue = NaN;
+  let hasValues = false;
+  let allNumbers = true;
+  if (isArray) {
+    const length = sortedValues.length;
+    for (let i = 0; i < length; i++) {
+      const value = sortedValues[i];
+      if (typeof value !== "number") allNumbers = false;
+      if (!Number.isFinite(value)) continue;
+      if (hasValues && lastValue === value) weights[weights.length - 1]++;
+      else { values.push(value); weights.push(1); lastValue = value; hasValues = true; }
+    }
+  } else {
+    for (const value of sortedValues) {
+      if (!Number.isFinite(value)) continue;
+      if (hasValues && lastValue === value) weights[weights.length - 1]++;
+      else { values.push(value); weights.push(1); lastValue = value; hasValues = true; }
+    }
   }
   const size = values.length, groups = Math.min(Math.max(1, Math.round(count)), size);
-  if (groups <= 1) return [];
-  const magnitude = Math.max(Math.abs(values[0]), Math.abs(values.at(-1))) || 1;
+  if (!(groups > 1)) return [];
+  const magnitude = Math.max(Math.abs(values[0]), Math.abs(values[size - 1])) || 1;
   const origin = values[Math.floor(size / 2)] / magnitude;
   const weight = new Float64Array(size + 1), sum = new Float64Array(size + 1), squared = new Float64Array(size + 1);
   for (let i = 0; i < size; i++) {
@@ -200,36 +249,53 @@ function naturalBreakThresholds(sortedValues, count) {
     sum[i + 1] = sum[i] + x * weights[i];
     squared[i + 1] = squared[i] + x * x * weights[i];
   }
-  const cost = (left, right) => {
-    const total = sum[right] - sum[left];
-    return Math.max(0, squared[right] - squared[left] - total * total / (weight[right] - weight[left]));
-  };
-  let previous = new Float64Array(size + 1).fill(Infinity);
-  previous[0] = 0;
-  const splits = [];
+  // Group 1 only has a single valid split point at index 0.
+  let previous = new Float64Array(size + 1);
+  const sum0 = sum[0];
+  const squared0 = squared[0];
+  const weight0 = weight[0];
+  for (let m = 1; m <= size; m++) {
+    const total = sum[m] - sum0;
+    const variance = squared[m] - squared0 - (total * total) / (weight[m] - weight0);
+    previous[m] = variance > 0 ? variance : 0;
+  }
+  const splits = new Array(groups);
   // Sorted squared-error partitions have monotone split points; divide-and-conquer keeps nationwide data practical.
-  for (let group = 1; group <= groups; group++) {
-    const current = new Float64Array(size + 1).fill(Infinity), split = new Int32Array(size + 1);
-    const solve = (left, right, start, end) => {
-      if (left > right) return;
-      const middle = (left + right) >> 1;
-      let best = start;
-      for (let i = start; i <= Math.min(end, middle - 1); i++) {
-        const candidate = previous[i] + cost(i, middle);
-        if (candidate < current[middle]) { current[middle] = candidate; best = i; }
-      }
-      split[middle] = best;
-      solve(left, middle - 1, start, best);
-      solve(middle + 1, right, best, end);
-    };
-    solve(group, size, group - 1, size - 1);
-    splits.push(split); previous = current;
+  for (let group = 2; group < groups; group++) {
+    const current = new Float64Array(size + 1), split = new Int32Array(size + 1);
+    solveNaturalBreaks(group, size, group - 1, size - 1, previous, current, split, sum, squared, weight);
+    splits[group - 1] = split;
+    previous = current;
+  }
+  // Backtracking only reads the last group's split at index size.
+  const sumSize = sum[size];
+  const squaredSize = squared[size];
+  const weightSize = weight[size];
+  let lastCost = Infinity;
+  let lastSplit = groups - 1;
+  for (let i = groups - 1; i < size; i++) {
+    const total = sumSize - sum[i];
+    const variance = squaredSize - squared[i] - (total * total) / (weightSize - weight[i]);
+    const candidate = previous[i] + (variance > 0 ? variance : 0);
+    if (candidate < lastCost) {
+      lastCost = candidate;
+      lastSplit = i;
+    }
   }
   const thresholds = [];
-  for (let group = groups - 1, end = size; group > 0; group--) {
-    end = splits[group][end]; thresholds.push(values[end - 1]);
+  let end = lastSplit;
+  thresholds.push(values[end - 1]);
+  for (let group = groups - 2; group > 0; group--) {
+    end = splits[group][end];
+    thresholds.push(values[end - 1]);
   }
   thresholds.reverse();
-  naturalBreakCache = { key, thresholds };
+  if (isArray && allNumbers) {
+    naturalBreakCache = {
+      count,
+      values: Float64Array.from(sortedValues),
+      thresholds
+    };
+  }
   return thresholds.slice();
 }
