@@ -114,6 +114,40 @@ for (const group of serializedTree.querySelectorAll(".map-feature")) {
 }
 assert.equal(preview.querySelectorAll(".is-selected").length, 2, "export cleanup must only modify the clone");
 assert.equal(preview.children[0].children[0].getAttribute("stroke"), "#ff9900");
+
+{
+  // Downloaded SVGs are named and described from drawn text only.
+  const layoutText = (id, lines) => {
+    const group = node("g"); group.setAttribute("data-layout-item", id);
+    for (const line of lines) { const text = node("text"); text.textContent = line; group.appendChild(text); }
+    return group;
+  };
+  const legendGroup = layoutText("legend", []);
+  const add = (tag, textContent = "", anchor) => { const child = node(tag); child.textContent = textContent; if (anchor) child.setAttribute("text-anchor", anchor); legendGroup.appendChild(child); };
+  add("rect"); add("text", "Cases"); add("text", "(per 1,000)"); add("rect"); add("text", "0", "middle"); add("text", "10", "middle"); add("rect"); add("text", "No"); add("text", "statistic");
+  const described = node("svg"); described.setAttribute("viewBox", "0 0 100 100");
+  for (const item of [layoutText("title", ["Sample <map> &", "title"]), layoutText("subtitle", ["Synthetic subtitle"]), legendGroup, layoutText("source", ["Fixture note.", "2025 · Test source"])]) described.appendChild(item);
+  state.projectName = "private-project-name"; state.importedRows = [{ secret: "raw-row-value" }];
+  el.mapSvg = described; context.serializeMapSvg({ describe: true });
+  const [title, description] = serializedTree.children;
+  assert.equal(title.tag, "title"); assert.equal(title.textContent, "Sample <map> & title");
+  assert.equal(description.tag, "desc");
+  assert.equal(description.textContent, "Subtitle: Synthetic subtitle. Legend: Cases (per 1,000): 0; 10; No statistic. Source note: Fixture note. 2025 · Test source.");
+  assert.equal(serializedTree.getAttribute("role"), "img"); assert.equal(serializedTree.getAttribute("aria-label"), null);
+  assert.equal(serializedTree.getAttribute("aria-labelledby"), title.getAttribute("id"));
+  assert.equal(serializedTree.getAttribute("aria-describedby"), description.getAttribute("id"));
+  const firstId = title.getAttribute("id");
+  context.serializeMapSvg({ describe: true });
+  assert.notEqual(serializedTree.children[0].getAttribute("id"), firstId, "each export needs its own IDs");
+  assert.equal(described.querySelectorAll("title, desc").length, 0, "the live map must not change");
+  context.serializeMapSvg();
+  assert.equal(serializedTree.querySelectorAll("title, desc").length, 0, "print, raster and web page output stay as before");
+
+  el.mapSvg = node("svg"); el.mapSvg.setAttribute("viewBox", "0 0 100 100");
+  context.serializeMapSvg({ describe: true });
+  assert.equal(serializedTree.children[0].textContent, "Map", "a hidden title must not fall back to the project name");
+  assert.equal(serializedTree.children[1].textContent, "No legend is shown.");
+}
 el.mapSvg = node("svg");
 
 Object.assign(state, base); state.boundarySource = "fixture"; state.selectedCode = feature.code; state.placeOverrides = { [feature.code]: { value: "0", label: "Keep" } }; state.hiddenCodes = [other.code];

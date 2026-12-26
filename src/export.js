@@ -105,15 +105,53 @@ function namespaceSvgReferences(svg, prefix) {
   }
 }
 
+// Names and describes a downloaded SVG using only the text drawn on it, never project state or imported rows.
+// Call while the layout groups still carry data-layout-item.
+function describeMapSvg(svg) {
+  const groups = new Map([...svg.querySelectorAll("[data-layout-item]")].map((group) => [group.getAttribute("data-layout-item"), group]));
+  const drawnText = (id) => [...(groups.get(id)?.querySelectorAll("text") || [])].map((node) => node.textContent).join(" ").trim();
+  const legend = groups.get("legend"), entries = [];
+  if (legend) {
+    const texts = new Set(legend.querySelectorAll("text"));
+    let wrapping = false;
+    // A shape starts each legend row, so consecutive lines are one wrapped label. Centered bar values stand alone.
+    for (const child of legend.children) {
+      if (!texts.has(child)) { wrapping = false; continue; }
+      if (wrapping) entries[entries.length - 1] += ` ${child.textContent}`;
+      else entries.push(child.textContent);
+      wrapping = !child.getAttribute("text-anchor");
+    }
+  }
+  const [heading, ...items] = entries, subtitle = drawnText("subtitle"), source = drawnText("source");
+  const sentence = (text) => /[.!?]$/.test(text) ? text : `${text}.`;
+  // Random, so that several maps placed inline on one page keep their own names.
+  const prefix = `map-a11y-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const title = createSvgElement("title", { id: `${prefix}-title` });
+  title.textContent = drawnText("title") || "Map";
+  const description = createSvgElement("desc", { id: `${prefix}-desc` });
+  description.textContent = [
+    subtitle && sentence(`Subtitle: ${subtitle}`),
+    heading ? sentence(`Legend: ${[heading, items.join("; ")].filter(Boolean).join(": ")}`) : "No legend is shown.",
+    source && sentence(`Source note: ${source}`)
+  ].filter(Boolean).join(" ");
+  svg.insertBefore(description, svg.firstChild);
+  svg.insertBefore(title, description);
+  svg.removeAttribute("aria-label");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-labelledby", `${prefix}-title`);
+  svg.setAttribute("aria-describedby", `${prefix}-desc`);
+}
+
 async function exportSvg() {
   try { if (typeof basemapReady === "function") await basemapReady(); if (mapFontsMissing()) await ensureMapFonts(); downloadBlob(
-    new Blob([serializeMapSvg()], { type: "image/svg+xml;charset=utf-8" }),
+    new Blob([serializeMapSvg({ describe: true })], { type: "image/svg+xml;charset=utf-8" }),
     `${slugify(state.projectName || "demographic-map")}.svg`
   ); exportStatus("SVG download requested."); }
   catch (error) { exportStatus(`Export failed: ${error.message}`); }
 }
 
-function serializeMapSvg() {
+// describe is for SVG downloads; print, raster and the web page keep their own markup.
+function serializeMapSvg({ describe = false } = {}) {
   if (typeof settleMapViewport === "function") settleMapViewport();
   const exportSvg = el.mapSvg.cloneNode(true);
   exportSvg.removeAttribute("style");
@@ -155,6 +193,7 @@ function serializeMapSvg() {
     for (const path of node.querySelectorAll?.("path") || []) { if (path.getAttribute("class") === "map-wall") continue; path.setAttribute("stroke", typeof dashedBorders === "function" && dashedBorders() ? "none" : state.borderColor); path.setAttribute("stroke-width", borderWidth); }
   });
   exportSvg.querySelectorAll("[data-editor-only]").forEach((node) => node.remove());
+  if (describe) describeMapSvg(exportSvg);
   exportSvg.querySelectorAll("[data-layout-item]").forEach((node) => {
     ["data-layout-item", "data-layout-x", "data-layout-y", "data-layout-width", "data-layout-height", "data-layout-selected", "tabindex", "role", "aria-label", "aria-selected", "aria-grabbed", "aria-roledescription"].forEach((key) => node.removeAttribute(key));
     if (node.getAttribute("style") === "pointer-events:none") node.removeAttribute("style");
@@ -506,7 +545,7 @@ function mapProvenance() {
   return { scope: state.scopeId, level: state.level, mode: state.mapMode, ...metric, importProvenance: state.importProvenance ? { ...state.importProvenance, fileName: undefined, sheetName: undefined } : null, boundarySnapshot: state.boundaryMetadata.snapshot || "", boundaryRelease: state.boundaryMetadata.releaseTag || "", boundaryCaveat: state.boundaryMetadata.caveat || "Borders are approximate." };
 }
 
-function batchMapSvg(features, join) {
+function batchMapSvg(features, join, { describe = false } = {}) {
   if (typeof sourceJoins !== "undefined") sourceJoins.clear();
   if (typeof filterVisibleMapFeatures === "function") features = filterVisibleMapFeatures(features);
   if (!features.length) throw new Error("No visible places remain in this area. Review isolation and hidden places.");
@@ -533,6 +572,7 @@ function batchMapSvg(features, join) {
   renderMapInset(viewBox, svg, join, scale);
   if (art) svg.appendChild(art.over);
   svg.querySelectorAll("[data-editor-only]").forEach((node) => node.remove());
+  if (describe) describeMapSvg(svg);
   appendFontStyles(svg);
   return new XMLSerializer().serializeToString(svg);
 }
@@ -588,7 +628,7 @@ async function exportScopeBatch() {
       try {
         if (state.boundarySource === "generated" && state.level === "barangay") loaded = await loadBatchBarangays(scope, controller.signal);
         controller.signal.throwIfAborted();
-        const scoped = getVisibleFeatures(), features = typeof filterVisibleMapFeatures === "function" ? filterVisibleMapFeatures(scoped) : scoped, join = buildJoin(), serialized = batchMapSvg(features, join);
+        const scoped = getVisibleFeatures(), features = typeof filterVisibleMapFeatures === "function" ? filterVisibleMapFeatures(scoped) : scoped, join = buildJoin(), serialized = batchMapSvg(features, join, { describe: format === "svg" });
         const blob = format === "svg" ? new Blob([serialized], { type: "image/svg+xml" }) : await rasterMapBlob(serialized, { type: format === "jpeg" ? "image/jpeg" : "image/png" });
         controller.signal.throwIfAborted();
         bytes += blob.size;
