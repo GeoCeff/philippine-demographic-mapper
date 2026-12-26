@@ -1,6 +1,6 @@
 "use strict";
 
-const dataWorkspace = { pending: null, file: null, choices: new Map(), reviewPage: 0, reviewFilter: "all", tablePage: 0, tableQuery: "", tableFilter: "all", message: "", loading: false, request: 0, cancelRead: null };
+const dataWorkspace = { pending: null, file: null, choices: new Map(), reviewPage: 0, reviewFilter: "all", tablePage: 0, tableQuery: "", tableFilter: "all", tableOrder: "map", message: "", loading: false, request: 0, cancelRead: null };
 let importReviewCache = null;
 
 function invalidateImportReview() { importReviewCache = null; }
@@ -292,6 +292,7 @@ function bindDataWorkspaceEvents() {
   });
   byId("dataTableSearch").addEventListener("input", (event) => { dataWorkspace.tableQuery = event.target.value; dataWorkspace.tablePage = 0; renderLinkedDataTable(); });
   byId("dataTableFilter").addEventListener("change", (event) => { dataWorkspace.tableFilter = event.target.value; dataWorkspace.tablePage = 0; renderLinkedDataTable(); });
+  byId("dataTableOrder").addEventListener("change", (event) => { dataWorkspace.tableOrder = event.target.value; dataWorkspace.tablePage = 0; renderLinkedDataTable(); });
   byId("dataTableReset").addEventListener("click", () => {
     byId("dataTableSearch").value = dataWorkspace.tableQuery = "";
     byId("dataTableFilter").value = dataWorkspace.tableFilter = "all";
@@ -484,6 +485,7 @@ function renderDataWorkspace(join) {
   renderLinkedDataTable(join);
 }
 
+const tableCollator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 let lastTableMarkup = "";
 
 function renderLinkedDataTable(join = buildJoin()) {
@@ -505,6 +507,16 @@ function renderLinkedDataTable(join = buildJoin()) {
     if (option.label !== label) option.label = label;
   }
   document.getElementById("dataTableReset").hidden = !dataWorkspace.tableQuery && filter === "all";
+  const order = dataWorkspace.tableOrder;
+  if (order !== "map") {
+    const byName = order.startsWith("name"), direction = order.endsWith("desc") ? -1 : 1;
+    rows.sort((a, b) => {
+      const name = byName && tableCollator.compare(a.name, b.name);
+      if (name) return direction * name;
+      const code = tableCollator.compare(a.code, b.code) || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
+      return byName ? code : direction * code;
+    });
+  }
   const size = document.getElementById("tableView")?.hidden === false ? 50 : 20, pages = Math.max(1, Math.ceil(rows.length / size)); dataWorkspace.tablePage = clamp(dataWorkspace.tablePage, 0, pages - 1);
   const page = rows.slice(dataWorkspace.tablePage * size, (dataWorkspace.tablePage + 1) * size);
   const empty = !counts.all ? (query ? "No places in this area match your search." : "No places in this area.")

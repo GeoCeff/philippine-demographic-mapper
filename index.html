@@ -243,7 +243,10 @@
                 <summary>Data table</summary>
                 <div id="dataTableBody" class="disclosure-content">
                   <label class="field"><span>Search table</span><input id="dataTableSearch" type="search" placeholder="Place, parent or code"></label>
-                  <label class="field"><span>Rows</span><select id="dataTableFilter"><option value="all">All places</option><option value="mapped">Mapped</option><option value="missing">Missing</option><option value="selected">Selected place</option></select></label>
+                  <div class="export-grid">
+                    <label class="field"><span>Rows</span><select id="dataTableFilter"><option value="all">All places</option><option value="mapped">Mapped</option><option value="missing">Missing</option><option value="selected">Selected place</option></select></label>
+                    <label class="field"><span>Order</span><select id="dataTableOrder"><option value="map">Map order</option><option value="name-asc">Place A–Z</option><option value="name-desc">Place Z–A</option><option value="code-asc">Code ascending</option><option value="code-desc">Code descending</option></select></label>
+                  </div>
                   <p id="dataTableCount" class="note"><span id="dataTableStatus" role="status"></span> <button id="dataTableReset" class="text-button" type="button" hidden>Clear filters</button></p>
                   <div id="linkedDataTable" class="data-table-scroll" tabindex="0" aria-label="Editable map data"></div>
                   <div class="export-grid"><button id="dataTablePrevious" type="button">Previous places</button><button id="dataTableNext" type="button">Next places</button></div>
