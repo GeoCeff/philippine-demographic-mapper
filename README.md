@@ -96,7 +96,7 @@ PSGC means **Philippine Standard Geographic Code**: it identifies a place, not i
 
 ### Export areas
 
-Custom image dimensions range from 640 to 5,000 pixels per side. PNG and SVG support transparent backgrounds; JPEG uses a solid chosen background. The interactive HTML export produces one offline page and is not included in batch ZIP exports. Native Print/Save as PDF relies on your browser's print dialog rather than a separate PDF file service; save a JSON project file when you need an editable copy.
+Custom image dimensions range from 640 to 5,000 pixels per side. PNG and SVG support transparent backgrounds; JPEG uses a solid chosen background. The interactive HTML export produces one offline page and is not included in batch ZIP exports. Native Print/Save as PDF relies on your browser's print dialog rather than a separate PDF file service; save a JSON project file when you need an editable copy. Downloaded SVG files (single and batch) carry a title and a short description taken from the drawn title, subtitle, legend and source note; design text boxes and place labels are not summarized.
 
 **Batch export areas** packages the current map level for selected regions, provinces/independent cities, or cities/municipalities into one ZIP, using the selected PNG/JPEG/SVG format. Each map is fitted separately, so scales and classification ranges may differ. Hidden/isolation settings apply; a selection that leaves an area empty fails with an explanation. Batches allow at most 100 areas and 128 MB of accumulated map data. A source/area manifest accompanies the maps. Cancel or failure restores the working map; cancelling does not download a partial ZIP.
 
