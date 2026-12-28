@@ -198,6 +198,25 @@
               <details id="quickFactsDetails" class="more-options" hidden><summary>Quick facts</summary><div class="disclosure-content"><dl id="quickFacts" class="place-facts"></dl></div></details>
               <p id="importProvenanceNotice" class="note"></p>
               <p id="dataKindNotice" class="note">No data added yet.</p>
+              <section id="dataCoverageSection" class="data-coverage" aria-labelledby="dataCoverageHeading">
+                <div class="data-coverage-header">
+                  <h3 id="dataCoverageHeading">Data coverage</h3>
+                  <button id="showMissingInTableButton" class="text-button data-coverage-filter-btn" type="button" hidden>Show missing in table</button>
+                </div>
+                <dl id="dataCoverageMetrics" class="coverage-summary" aria-label="Statistic coverage counts"></dl>
+                <div id="dataCoverageBar" class="coverage-bar" aria-hidden="true"><span id="dataCoverageBarFill" class="coverage-bar-fill"></span></div>
+                <p id="dataCoverageDetailsText" class="note data-coverage-details"></p>
+                <p id="dataCoverageProvenance" class="note data-coverage-provenance"></p>
+                <details id="coverageNoteDetails" class="more-options data-coverage-note">
+                  <summary>Copyable source &amp; coverage note</summary>
+                  <div class="disclosure-content">
+                    <label class="field"><span>Source and coverage note</span><textarea id="coverageNoteText" readonly rows="3" aria-describedby="coverageNoteHelp"></textarea></label>
+                    <p id="coverageNoteHelp" class="note">Generated for copying only. Does not change your project or export source note.</p>
+                    <button id="copyCoverageNoteButton" type="button">Copy source note</button>
+                    <p id="coverageNoteStatus" class="note" role="status" aria-live="polite"></p>
+                  </div>
+                </details>
+              </section>
               <label class="field"><span>Statistic name</span><input id="statisticLabelInput" type="text" value="Value" maxlength="60" placeholder="e.g. Population density" aria-describedby="statisticNameHelp"></label>
               <label id="rateField" class="field"><span>Show as</span><select id="rateSelect" aria-describedby="rateNotice"><option value="none">The number itself</option><option value="per1000">Per 1,000 people (2024 census)</option><option value="perKm2">Per square kilometer</option></select></label>
               <p id="rateNotice" class="note" role="status"></p>
