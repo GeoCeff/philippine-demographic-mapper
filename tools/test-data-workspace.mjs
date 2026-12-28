@@ -924,3 +924,172 @@ console.log("Data workspace checked exact contextual joins, reviewed duplicates,
 
   console.log("Service worker precache regression passed: import worker and dependencies cached, detailed chunks excluded");
 }
+
+// Data coverage summary, exact value provenance, missing-table filter jump, and copyable source note.
+await vm.runInContext(`
+(async () => {
+  const saved = {
+    boundarySource: state.boundarySource,
+    level: state.level,
+    scopeId: state.scopeId,
+    mapMode: state.mapMode,
+    builtInData: state.builtInData,
+    rate: state.rate,
+    keyColumn: state.keyColumn,
+    valueColumn: state.valueColumn,
+    importedRows: state.importedRows,
+    columns: state.columns,
+    placeOverrides: state.placeOverrides,
+    comparison: state.comparison,
+    statisticLabel: state.statisticLabel,
+    metricUnit: state.metricUnit,
+    metricPeriod: state.metricPeriod,
+    metricSource: state.metricSource,
+    sourceNote: state.sourceNote
+  };
+  const savedGetVisibleFeatures = globalThis.getVisibleFeatures;
+  const savedGetLevelFeatureIndex = globalThis.getLevelFeatureIndex;
+  const savedGetFeatureIndex = globalThis.getFeatureIndex;
+  const savedNavigator = globalThis.navigator;
+  const savedTableFilter = dataWorkspace.tableFilter;
+  const savedTablePage = dataWorkspace.tablePage;
+
+  try {
+    const syntheticFeatures = [
+      { code: "0100000000", name: "Synthetic A", level: "region", regionCode: "0100000000", population: 100 },
+      { code: "0200000000", name: "Synthetic B", level: "region", regionCode: "0200000000", population: 200 },
+      { code: "0300000000", name: "Synthetic C", level: "region", regionCode: "0300000000", population: 300 },
+      { code: "0400000000", name: "Synthetic D", level: "region", regionCode: "0400000000", population: 400 },
+      { code: "0400000000", name: "Synthetic D (dup geometry)", level: "region", regionCode: "0400000000", population: 400 }
+    ];
+    const byCode = new Map(syntheticFeatures.map((feature) => [feature.code, feature]));
+    globalThis.getVisibleFeatures = () => syntheticFeatures;
+    globalThis.getLevelFeatureIndex = () => ({ features: syntheticFeatures, byCode });
+    globalThis.getFeatureIndex = () => ({ features: syntheticFeatures, byCode, allByCode: byCode });
+
+    const originalSourceNote = "User custom source note";
+    Object.assign(state, {
+      boundarySource: "fixture",
+      level: "region",
+      scopeId: "PH",
+      mapMode: "statistics",
+      builtInData: "",
+      rate: "none",
+      keyColumn: "psgc_code",
+      valueColumn: "value",
+      columns: ["psgc_code", "value"],
+      importedRows: [
+        { psgc_code: "0100000000", value: "0" },
+        { psgc_code: "0200000000", value: "42.5" },
+        { psgc_code: "0300000000", value: "" }
+      ],
+      placeOverrides: {
+        "0400000000": { value: "15" },
+        "0200000000": { label: "Label-only edit" }
+      },
+      comparison: { enabled: false, baselineColumn: "", currentColumn: "", method: "absolute", baselinePeriod: "", currentPeriod: "" },
+      statisticLabel: "Synthetic metric",
+      metricUnit: "cases",
+      metricPeriod: "2026",
+      metricSource: "Synthetic fixture",
+      sourceNote: originalSourceNote
+    });
+
+    const join = buildJoin();
+    assert.equal(join.valueSourceByCode.get("0100000000"), "imported", "zero imported value must keep imported provenance");
+    assert.equal(join.valueSourceByCode.get("0200000000"), "imported", "label-only override must not rewrite imported provenance");
+    assert.equal(join.valueSourceByCode.get("0300000000"), undefined, "blank cell must remain missing with no provenance");
+    assert.equal(join.valueSourceByCode.get("0400000000"), "manual", "manual override value must record manual provenance");
+
+    const coverage = summarizeStatisticCoverage(syntheticFeatures, join);
+    assert.equal(coverage.total, 4, "duplicate geometry records must count once");
+    assert.equal(coverage.mapped, 3, "zero must be counted as mapped numeric value");
+    assert.equal(coverage.zeroCount, 1);
+    assert.equal(coverage.missing, 1);
+    assert.equal(coverage.coveragePercent, 75);
+    assert.equal(coverage.provenanceRecorded, true);
+    assert.deepEqual(coverage.sources, { builtIn: 0, imported: 2, manual: 1, unrecorded: 0 });
+
+    renderDataCoverage(join);
+    assert.equal(document.getElementById("dataCoverageSection").hidden, false);
+    assert.match(document.getElementById("dataCoverageMetrics").innerHTML, /<dt>Mapped<\\/dt><dd>3<\\/dd>.*<dt>Missing<\\/dt><dd>1<\\/dd>.*<dt>Coverage<\\/dt><dd>75.0%<\\/dd>/);
+    assert.match(document.getElementById("dataCoverageDetailsText").textContent, /1 zero value counted as mapped/);
+    assert.match(document.getElementById("dataCoverageProvenance").textContent, /2 imported · 1 manual/);
+    assert.equal(document.getElementById("showMissingInTableButton").hidden, false);
+    assert.equal(document.getElementById("showMissingInTableButton").textContent, "Show 1 missing in table");
+
+    const noteText = document.getElementById("coverageNoteText").value;
+    assert.match(noteText, /3\\/4 numeric mapped \\(75.0%, including 1 zero\\), 1 missing\\./);
+    assert.match(noteText, /2 imported · 1 manual/);
+    assert.match(noteText, /Period: 2026\\./);
+    assert.match(noteText, /Source: Synthetic fixture\\./);
+    assert.match(noteText, /Sample demonstration shapes\\./);
+    assert.equal(state.sourceNote, originalSourceNote, "generating coverage note must never mutate state.sourceNote");
+
+    // Verify built-in provenance + manual override precedence.
+    state.builtInData = "population";
+    state.importedRows = [];
+    state.placeOverrides = { "0100000000": { value: "0" } };
+    const builtInJoin = buildJoin();
+    const builtInCoverage = summarizeStatisticCoverage(syntheticFeatures, builtInJoin);
+    assert.equal(builtInCoverage.mapped, 4);
+    assert.equal(builtInCoverage.zeroCount, 1);
+    assert.equal(builtInCoverage.missing, 0);
+    assert.equal(builtInCoverage.sources.builtIn, 3);
+    assert.equal(builtInCoverage.sources.manual, 1);
+    renderDataCoverage(builtInJoin);
+    assert.equal(document.getElementById("showMissingInTableButton").hidden, true);
+    assert.match(document.getElementById("dataCoverageProvenance").textContent, /3 built-in · 1 manual/);
+
+    // Verify unrecorded provenance is reported honestly without guessing.
+    const unrecordedJoin = { valueByCode: new Map([["0100000000", 0], ["0200000000", 12]]) };
+    const unrecordedCoverage = summarizeStatisticCoverage(syntheticFeatures, unrecordedJoin);
+    assert.equal(unrecordedCoverage.provenanceRecorded, false);
+    assert.equal(formatCoverageProvenance(unrecordedCoverage), "Value provenance: not recorded.");
+    renderDataCoverage(unrecordedJoin);
+    assert.match(document.getElementById("coverageNoteText").value, /Value provenance: not recorded\\./);
+
+    // Verify jump-to-missing reuses existing table filter and opens table details.
+    const details = document.getElementById("dataTableDetails");
+    const filter = document.getElementById("dataTableFilter");
+    const tableView = document.getElementById("tableView");
+    tableView.hidden = true;
+    details.open = false;
+    dataWorkspace.tablePage = 3;
+    dataWorkspace.tableFilter = "all";
+    filter.value = "all";
+    let focusedFilter = false;
+    filter.focus = () => { focusedFilter = true; };
+    showMissingValuesInTable();
+    assert.equal(dataWorkspace.tableFilter, "missing");
+    assert.equal(dataWorkspace.tablePage, 0);
+    assert.equal(filter.value, "missing");
+    assert.equal(details.open, true);
+    assert.equal(focusedFilter, true);
+
+    // Verify copy note handles both unavailable clipboard and successful copy.
+    globalThis.navigator = {};
+    assert.equal(await copyCoverageNote(), false);
+    assert.match(document.getElementById("coverageNoteStatus").textContent, /Could not copy/);
+    let copied = "";
+    globalThis.navigator = { clipboard: { async writeText(text) { copied = text; } } };
+    assert.equal(await copyCoverageNote(), true);
+    assert.equal(copied, document.getElementById("coverageNoteText").value);
+    assert.match(document.getElementById("coverageNoteStatus").textContent, /copied/i);
+
+    // Categories mode hides statistic coverage section.
+    state.mapMode = "categories";
+    renderDataCoverage(builtInJoin);
+    assert.equal(document.getElementById("dataCoverageSection").hidden, true);
+  } finally {
+    Object.assign(state, saved);
+    globalThis.getVisibleFeatures = savedGetVisibleFeatures;
+    globalThis.getLevelFeatureIndex = savedGetLevelFeatureIndex;
+    globalThis.getFeatureIndex = savedGetFeatureIndex;
+    globalThis.navigator = savedNavigator;
+    dataWorkspace.tableFilter = savedTableFilter;
+    dataWorkspace.tablePage = savedTablePage;
+  }
+  console.log("Data coverage passed: numeric/zero/missing counts, exact provenance, unrecorded fallback, table jump, and copyable note");
+})()
+`, context);

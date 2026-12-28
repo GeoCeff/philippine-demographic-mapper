@@ -324,6 +324,8 @@ function bindDataWorkspaceEvents() {
     state.comparison = { ...state.comparison, enabled: false };
     dataWorkspace.message = "Showing the original statistic column and its unit, period and manual values."; render();
   });
+  byId("showMissingInTableButton")?.addEventListener("click", showMissingValuesInTable);
+  byId("copyCoverageNoteButton")?.addEventListener("click", copyCoverageNote);
   const drop = byId("dataDropZone");
   drop.addEventListener("dragover", (event) => { if ([...event.dataTransfer.types].includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } });
   drop.addEventListener("drop", (event) => { event.preventDefault(); event.stopPropagation(); if (event.dataTransfer.files.length !== 1) { dataWorkspace.message = "Drop one CSV or XLSX file at a time."; renderDataWorkspace(); return; } importDataFile(event.dataTransfer.files[0]); });
@@ -481,7 +483,189 @@ function renderDataWorkspace(join) {
   document.getElementById("clearComparisonButton").disabled = !comparison.enabled;
   const provenance = state.importProvenance;
   document.getElementById("importProvenanceNotice").textContent = provenance ? `Last reviewed import: ${provenance.fileName}${provenance.sheetName ? ` / ${provenance.sheetName}` : ""}; ${provenance.appliedRows} applied, ${provenance.skippedRows} skipped; ${provenance.matchMode === "name" ? "reviewed names and parent areas" : "place codes"}.${provenance.categoryOverlay ? " Category overlay; statistics kept." : ""}` : "";
-  renderLinkedDataTable(join);
+  const resolvedJoin = join || buildJoin();
+  renderDataCoverage(resolvedJoin);
+  renderLinkedDataTable(resolvedJoin);
+}
+
+function summarizeStatisticCoverage(features = getVisibleFeatures(), join = buildJoin()) {
+  const uniqueFeatures = [...new Map((features || []).map((feature) => [feature.code, feature])).values()];
+  const valueByCode = join?.valueByCode instanceof Map ? join.valueByCode : new Map();
+  const sourceByCode = join?.valueSourceByCode instanceof Map ? join.valueSourceByCode : null;
+  let mapped = 0;
+  let zeroCount = 0;
+  const sources = { builtIn: 0, imported: 0, manual: 0, unrecorded: 0 };
+  for (const feature of uniqueFeatures) {
+    const code = feature.code;
+    const value = valueByCode.has(code) ? valueByCode.get(code) : NaN;
+    if (!Number.isFinite(value)) continue;
+    mapped += 1;
+    if (value === 0) zeroCount += 1;
+    if (!sourceByCode) {
+      sources.unrecorded += 1;
+      continue;
+    }
+    const source = sourceByCode.get(code);
+    if (source === "built-in") sources.builtIn += 1;
+    else if (source === "imported") sources.imported += 1;
+    else if (source === "manual") sources.manual += 1;
+    else sources.unrecorded += 1;
+  }
+  const total = uniqueFeatures.length;
+  const missing = total - mapped;
+  const coveragePercent = total > 0 ? (mapped / total) * 100 : null;
+  const provenanceRecorded = Boolean(sourceByCode) && (mapped === 0 || sources.unrecorded === 0);
+  return { total, mapped, zeroCount, missing, coveragePercent, provenanceRecorded, sources };
+}
+
+function formatCoveragePercent(percent) {
+  if (!Number.isFinite(percent)) return "—";
+  if (percent === 0) return "0%";
+  if (percent === 100) return "100%";
+  return `${percent.toFixed(1)}%`;
+}
+
+function formatCoverageProvenance(coverage) {
+  if (coverage.total === 0) return "Value provenance: no places in this area.";
+  if (coverage.mapped === 0) return "Value provenance: no mapped numeric values yet.";
+  if (!coverage.provenanceRecorded) {
+    const known = [
+      coverage.sources.builtIn ? `${coverage.sources.builtIn.toLocaleString()} built-in` : "",
+      coverage.sources.imported ? `${coverage.sources.imported.toLocaleString()} imported` : "",
+      coverage.sources.manual ? `${coverage.sources.manual.toLocaleString()} manual` : ""
+    ].filter(Boolean);
+    if (known.length && coverage.sources.unrecorded) {
+      return `Value provenance: ${known.join(" · ")} · ${coverage.sources.unrecorded.toLocaleString()} not recorded.`;
+    }
+    return "Value provenance: not recorded.";
+  }
+  const parts = [
+    coverage.sources.builtIn ? `${coverage.sources.builtIn.toLocaleString()} built-in` : "",
+    coverage.sources.imported ? `${coverage.sources.imported.toLocaleString()} imported` : "",
+    coverage.sources.manual ? `${coverage.sources.manual.toLocaleString()} manual` : ""
+  ].filter(Boolean);
+  return `Value provenance: ${parts.join(" · ")}.`;
+}
+
+function formatCoverageNote(coverage) {
+  if (!coverage || coverage.total === 0 || state.mapMode === "categories") return "";
+  const scope = typeof getScope === "function" ? getScope() : { name: "Philippines" };
+  const level = typeof levelLabel === "function" ? levelLabel(state.level) : state.level;
+  const metric = typeof activeMetricDetails === "function"
+    ? activeMetricDetails()
+    : {
+      statistic: state.statisticLabel,
+      unit: state.metricUnit,
+      period: state.metricPeriod,
+      source: state.metricSource
+    };
+  const metricLabel = typeof statisticHeading === "function"
+    ? statisticHeading()
+    : `${(metric.statistic || "").trim() || "Statistic"}${metric.unit ? ` (${metric.unit})` : ""}`;
+  const zeroPart = coverage.zeroCount ? `, including ${coverage.zeroCount.toLocaleString()} zero` : "";
+  const coverageText = `${coverage.mapped.toLocaleString()}/${coverage.total.toLocaleString()} numeric mapped (${formatCoveragePercent(coverage.coveragePercent)}${zeroPart}), ${coverage.missing.toLocaleString()} missing.`;
+  const provenanceText = formatCoverageProvenance(coverage);
+  const periodText = metric.period ? `Period: ${metric.period}.` : "";
+  const sourceText = metric.source ? `Source: ${metric.source}.` : "";
+  const boundaryText = state.boundarySource === "fixture" ? "Sample demonstration shapes." : "Boundaries approximate.";
+  return [`${scope.name} (${level}) · ${metricLabel}: ${coverageText}`, provenanceText, periodText, sourceText, boundaryText].filter(Boolean).join(" ");
+}
+
+function showMissingValuesInTable() {
+  const filter = document.getElementById("dataTableFilter");
+  dataWorkspace.tableFilter = "missing";
+  dataWorkspace.tablePage = 0;
+  if (filter) filter.value = "missing";
+  renderLinkedDataTable();
+  const tableView = document.getElementById("tableView");
+  const details = document.getElementById("dataTableDetails");
+  if (details && (!tableView || tableView.hidden)) {
+    details.open = true;
+    details.scrollIntoView?.({ block: "nearest" });
+  }
+  filter?.focus?.();
+}
+
+async function copyCoverageNote() {
+  const noteEl = document.getElementById("coverageNoteText");
+  const statusEl = document.getElementById("coverageNoteStatus");
+  const text = String(noteEl?.value || "").trim();
+  const setStatus = (message, kind = "") => {
+    if (!statusEl) return;
+    statusEl.textContent = message;
+    if (statusEl.dataset) {
+      if (kind) statusEl.dataset.state = kind;
+      else delete statusEl.dataset.state;
+    }
+  };
+  if (!text) {
+    setStatus("No coverage note available to copy.", "error");
+    return false;
+  }
+  const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null;
+  if (!clipboard || typeof clipboard.writeText !== "function") {
+    setStatus("Could not copy automatically. Select and copy the note above.", "error");
+    return false;
+  }
+  try {
+    await clipboard.writeText(text);
+    setStatus("Source and coverage note copied.", "success");
+    return true;
+  } catch {
+    setStatus("Could not copy automatically. Select and copy the note above.", "error");
+    return false;
+  }
+}
+
+function renderDataCoverage(join = buildJoin()) {
+  const section = document.getElementById("dataCoverageSection");
+  if (!section) return;
+  const isCategories = state.mapMode === "categories";
+  section.hidden = isCategories;
+  if (isCategories) return;
+  const coverage = summarizeStatisticCoverage(getVisibleFeatures(), join);
+  const percentText = formatCoveragePercent(coverage.coveragePercent);
+  const metricsEl = document.getElementById("dataCoverageMetrics");
+  if (metricsEl) {
+    const nextMetrics = [
+      ["Mapped", coverage.mapped.toLocaleString(), coverage.mapped ? "mapped" : "zero"],
+      ["Missing", coverage.missing.toLocaleString(), coverage.missing ? "missing" : "zero"],
+      ["Coverage", percentText, coverage.total === 0 ? "zero" : coverage.missing === 0 ? "mapped" : "neutral"]
+    ].map(([label, value, stateName]) => `<div class="coverage-stat" data-state="${stateName}"><dt>${label}</dt><dd>${value}</dd></div>`).join("");
+    if (metricsEl.innerHTML !== nextMetrics) metricsEl.innerHTML = nextMetrics;
+  }
+  const barFill = document.getElementById("dataCoverageBarFill");
+  if (barFill) {
+    const width = Number.isFinite(coverage.coveragePercent) ? Math.max(0, Math.min(100, coverage.coveragePercent)) : 0;
+    if (barFill.style) barFill.style.width = `${width}%`;
+  }
+  const detailsEl = document.getElementById("dataCoverageDetailsText");
+  if (detailsEl) {
+    const nextDetails = coverage.total === 0
+      ? "No places in this area and map level."
+      : `${coverage.total.toLocaleString()} ${coverage.total === 1 ? "place" : "places"} in this area${coverage.zeroCount ? ` · ${coverage.zeroCount.toLocaleString()} ${coverage.zeroCount === 1 ? "zero value" : "zero values"} counted as mapped` : " · blank cells stay missing (not zero)"}.`;
+    if (detailsEl.textContent !== nextDetails) detailsEl.textContent = nextDetails;
+  }
+  const provenanceEl = document.getElementById("dataCoverageProvenance");
+  if (provenanceEl) {
+    const nextProvenance = formatCoverageProvenance(coverage);
+    if (provenanceEl.textContent !== nextProvenance) provenanceEl.textContent = nextProvenance;
+  }
+  const missingBtn = document.getElementById("showMissingInTableButton");
+  if (missingBtn) {
+    missingBtn.hidden = coverage.missing === 0;
+    missingBtn.disabled = coverage.missing === 0;
+    if (coverage.missing > 0) missingBtn.textContent = `Show ${coverage.missing.toLocaleString()} missing in table`;
+  }
+  const noteText = formatCoverageNote(coverage);
+  const noteEl = document.getElementById("coverageNoteText");
+  if (noteEl && noteEl.value !== noteText) noteEl.value = noteText;
+  const copyBtn = document.getElementById("copyCoverageNoteButton");
+  if (copyBtn) copyBtn.disabled = !noteText;
+  if (!noteText) {
+    const statusEl = document.getElementById("coverageNoteStatus");
+    if (statusEl) statusEl.textContent = "";
+  }
 }
 
 let lastTableMarkup = "";
