@@ -268,7 +268,8 @@
                   </div>
                   <p id="dataTableCount" class="note"><span id="dataTableStatus" role="status"></span> <button id="dataTableReset" class="text-button" type="button" hidden>Clear filters</button></p>
                   <div id="linkedDataTable" class="data-table-scroll" tabindex="0" aria-label="Editable map data"></div>
-                  <div class="export-grid"><button id="dataTablePrevious" type="button">Previous places</button><button id="dataTableNext" type="button">Next places</button></div>
+                  <label class="toolbar-field">Rows per page <select id="dataTablePageSize" aria-controls="linkedDataTable"><option id="dataTableAutoSize" value="">Auto</option><option>25</option><option>50</option><option>100</option></select></label>
+                  <div class="export-grid"><button id="dataTablePrevious" type="button" aria-controls="linkedDataTable">Previous page</button><button id="dataTableNext" type="button" aria-controls="linkedDataTable">Next page</button></div>
                 </div>
               </details>
             </section>

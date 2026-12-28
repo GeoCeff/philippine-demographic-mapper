@@ -300,7 +300,13 @@ function bindDataWorkspaceEvents() {
     renderLinkedDataTable();
     byId("dataTableSearch").focus();
   });
-  for (const [id, amount] of [["dataTablePrevious", -1], ["dataTableNext", 1]]) byId(id).addEventListener("click", () => { dataWorkspace.tablePage += amount; renderLinkedDataTable(); });
+  function showTablePage(page) {
+    dataWorkspace.tablePage = page;
+    renderLinkedDataTable();
+    byId("linkedDataTable").scrollTop = 0;
+  }
+  byId("dataTablePageSize").addEventListener("change", () => showTablePage(0));
+  for (const [id, amount] of [["dataTablePrevious", -1], ["dataTableNext", 1]]) byId(id).addEventListener("click", () => showTablePage(dataWorkspace.tablePage + amount));
   byId("linkedDataTable").addEventListener("click", (event) => {
     const code = event.target.closest("[data-select-data-place]")?.dataset.selectDataPlace;
     if (code) { state.selectedCode = code; render(); }
@@ -701,12 +707,18 @@ function renderLinkedDataTable(join = buildJoin()) {
       return byName ? code : direction * code;
     });
   }
-  const size = document.getElementById("tableView")?.hidden === false ? 50 : 20, pages = Math.max(1, Math.ceil(rows.length / size)); dataWorkspace.tablePage = clamp(dataWorkspace.tablePage, 0, pages - 1);
-  const page = rows.slice(dataWorkspace.tablePage * size, (dataWorkspace.tablePage + 1) * size);
+  const autoSize = document.getElementById("tableView")?.hidden === false ? 50 : 20;
+  document.getElementById("dataTableAutoSize").label = `Auto (${autoSize})`;
+  const selectedSize = Number(document.getElementById("dataTablePageSize").value);
+  const size = [25, 50, 100].includes(selectedSize) ? selectedSize : autoSize;
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  dataWorkspace.tablePage = clamp(dataWorkspace.tablePage, 0, pages - 1);
+  const start = dataWorkspace.tablePage * size;
+  const page = rows.slice(start, start + size);
   const empty = !counts.all ? (query ? "No places in this area match your search." : "No places in this area.")
     : filter === "selected" ? "No selected place in these results." : `No places in these results are ${filter === "mapped" ? "mapped" : "missing data"}.`;
   document.getElementById("dataTableStatus").textContent = rows.length
-    ? `${rows.length.toLocaleString()} matching ${rows.length === 1 ? "place" : "places"} · page ${dataWorkspace.tablePage + 1} of ${pages}. Edits apply on leaving a cell. Selecting a place links to the map.`
+    ? `Showing ${(start + 1).toLocaleString()}–${(start + page.length).toLocaleString()} of ${rows.length.toLocaleString()} matching ${rows.length === 1 ? "place" : "places"} · page ${dataWorkspace.tablePage + 1} of ${pages}. Edits apply on leaving a cell. Selecting a place links to the map.`
     : empty;
   const cell = (feature) => {
     const row = join.importedRowByCode.get(feature.code), value = join.valueByCode.get(feature.code);
