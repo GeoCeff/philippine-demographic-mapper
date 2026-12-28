@@ -32,6 +32,7 @@ function buildJoin() {
   const { allByCode } = getFeatureIndex();
   const codeCounts = countImportedCodes();
   const valueByCode = new Map();
+  const valueSourceByCode = new Map();
   const mappedRowsByCode = new Map();
   const importedRowByCode = new Map();
   const matchedRows = [];
@@ -137,6 +138,7 @@ function buildJoin() {
 
     if (!Number.isFinite(value)) {
       valueByCode.delete(code);
+      valueSourceByCode.delete(code);
       mappedRowsByCode.delete(code);
       const issue = createIssue({
         type: "invalid_value",
@@ -155,13 +157,17 @@ function buildJoin() {
     }
 
     valueByCode.set(code, value);
+    valueSourceByCode.set(code, "imported");
     mappedRowsByCode.set(code, item);
   });
 
   if (state.builtInData) for (const feature of byCode.values()) {
     if (!featureInScope(feature, scope)) continue;
     const value = state.builtInData === "population" ? feature.population : typeof builtInValue === "function" ? builtInValue(feature) : null;
-    if (Number.isFinite(value)) valueByCode.set(feature.code, value);
+    if (Number.isFinite(value)) {
+      valueByCode.set(feature.code, value);
+      valueSourceByCode.set(feature.code, "built-in");
+    }
   }
 
   let manualCount = 0;
@@ -173,9 +179,11 @@ function buildJoin() {
       const value = parseValue(override.value);
       if (Number.isFinite(value)) {
         valueByCode.set(code, value);
+        valueSourceByCode.set(code, "manual");
         mappedRowsByCode.set(code, { code, feature, value, row: mappedRowsByCode.get(code)?.row || {} });
       } else {
         valueByCode.delete(code);
+        valueSourceByCode.delete(code);
         mappedRowsByCode.delete(code);
       }
     }
@@ -184,10 +192,14 @@ function buildJoin() {
   if (state.rate !== "none" && !state.comparison?.enabled) {
     for (const [code, value] of rawValueByCode) {
       const feature = byCode.get(code), divisor = state.rate === "per1000" ? feature.population / 1000 : feature.areaKm2;
-      if (divisor > 0) valueByCode.set(code, value / divisor); else valueByCode.delete(code);
+      if (divisor > 0) valueByCode.set(code, value / divisor);
+      else {
+        valueByCode.delete(code);
+        valueSourceByCode.delete(code);
+      }
     }
   }
-  return { valueByCode, rawValueByCode, matchedRows, mappedRows: [...mappedRowsByCode.values()], importedRowByCode, unmatchedRows, duplicateRows, invalidValueRows, issueRows, manualCount };
+  return { valueByCode, valueSourceByCode, rawValueByCode, matchedRows, mappedRows: [...mappedRowsByCode.values()], importedRowByCode, unmatchedRows, duplicateRows, invalidValueRows, issueRows, manualCount };
 }
 
 function countImportedCodes() {

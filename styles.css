@@ -209,6 +209,27 @@ code { font-family: var(--mono); }
 .import-review-stat dd { margin: 2px 0 0; color: var(--ink); font-size: 16px; font-weight: 650; line-height: 1.2; letter-spacing: -.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .import-review-stat[data-state="zero"] dd { color: var(--muted); }
 .import-review-details { font-size: 12.5px; line-height: 1.5; }
+.data-coverage { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.data-coverage-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-width: 0; }
+.data-coverage-header h3 { font-size: 13px; font-weight: 600; }
+.data-coverage-filter-btn { min-height: 0; padding: 2px 0; font-size: 12px; color: var(--accent-strong); }
+.coverage-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 0; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.coverage-stat { min-width: 0; padding: 8px 6px; background: var(--panel); border-top: 2px solid transparent; }
+.coverage-stat[data-state="mapped"] { border-top-color: var(--accent); background: var(--accent-soft); }
+.coverage-stat[data-state="missing"] { border-top-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--panel)); }
+.coverage-stat dt { color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.25; overflow-wrap: anywhere; }
+.coverage-stat[data-state="mapped"] dt { color: var(--accent-strong); }
+.coverage-stat[data-state="missing"] dt { color: var(--danger); }
+.coverage-stat dd { margin: 2px 0 0; color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.2; letter-spacing: -.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.coverage-stat[data-state="zero"] dd { color: var(--muted); }
+.coverage-bar { height: 5px; width: 100%; border-radius: 99px; background: var(--line); overflow: hidden; }
+.coverage-bar-fill { display: block; height: 100%; width: 0%; border-radius: 99px; background: var(--accent); }
+.data-coverage-details, .data-coverage-provenance { font-size: 12px; line-height: 1.45; }
+.data-coverage-note { margin-top: 2px; border-top-color: var(--line-strong); }
+.data-coverage-note > summary { min-height: 36px; padding: 8px 0 4px; font-size: 12.5px; }
+.data-coverage-note textarea { min-height: 68px; font-size: 12px; line-height: 1.45; background: var(--panel); }
+#coverageNoteStatus[data-state="error"] { color: var(--danger); }
+#coverageNoteStatus[data-state="success"] { color: var(--accent-strong); }
 .export-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .full-width { width: 100%; }
 #dataDropZone .export-grid { gap: 9px; }
